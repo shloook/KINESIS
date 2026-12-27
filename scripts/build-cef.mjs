@@ -66,12 +66,15 @@ await Promise.all([
 console.log('2/5 Building native Chromium/CEF C++/Obj-C++ host with CMake...');
 fs.mkdirSync(cmakeBuildDir, { recursive: true });
 const cmakeBin = fs.existsSync('/opt/homebrew/bin/cmake') ? '/opt/homebrew/bin/cmake' : 'cmake';
+const cefRootArg = cefRoot.replace(/\\/g, '/');
+const projectArch = arch === 'x64' ? 'x86_64' : 'arm64';
 execFileSync(
   cmakeBin,
   [
     '-S', path.join(rootDir, 'native/kinesis-cef'),
     '-B', cmakeBuildDir,
-    `-DCEF_ROOT=${cefRoot}`,
+    `-DCEF_ROOT=${cefRootArg}`,
+    `-DPROJECT_ARCH=${projectArch}`,
     '-DCMAKE_BUILD_TYPE=Release',
     `-DCMAKE_OSX_ARCHITECTURES=${arch === 'x64' ? 'x86_64' : 'arm64'}`,
   ],

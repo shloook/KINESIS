@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 3.21)
 
+if(POLICY CMP0219)
+  cmake_policy(SET CMP0219 NEW)
+endif()
+
 if(APPLE)
   project(kinesis_cef LANGUAGES C CXX OBJCXX)
 else()
@@ -18,8 +22,61 @@ if(NOT DEFINED CEF_ROOT)
   message(FATAL_ERROR "CEF_ROOT must point to the extracted CEF binary distribution.")
 endif()
 
+# Normalize Windows backslashes before CEF macros expand paths.
+file(TO_CMAKE_PATH "${CEF_ROOT}" CEF_ROOT)
+string(REPLACE "\\" "/" CEF_ROOT "${CEF_ROOT}")
+
+# CEF's cef_variables.cmake only checks CMAKE_HOST_SYSTEM_PROCESSOR == "arm64",
+# missing Linux "aarch64" and cross-compiled targets, which otherwise injects -m64.
+if(NOT DEFINED PROJECT_ARCH)
+  set(_kinesis_arch_hint "")
+  if(APPLE AND CMAKE_OSX_ARCHITECTURES)
+    set(_kinesis_arch_hint "${CMAKE_OSX_ARCHITECTURES}")
+  elseif(CMAKE_GENERATOR_PLATFORM)
+    set(_kinesis_arch_hint "${CMAKE_GENERATOR_PLATFORM}")
+  elseif(DEFINED ENV{VSCMD_ARG_TGT_ARCH} AND NOT "$ENV{VSCMD_ARG_TGT_ARCH}" STREQUAL "")
+    set(_kinesis_arch_hint "$ENV{VSCMD_ARG_TGT_ARCH}")
+  elseif(CMAKE_SYSTEM_PROCESSOR)
+    set(_kinesis_arch_hint "${CMAKE_SYSTEM_PROCESSOR}")
+  elseif(CMAKE_CXX_COMPILER_ARCHITECTURE_ID)
+    set(_kinesis_arch_hint "${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}")
+  endif()
+
+  if(_kinesis_arch_hint MATCHES "(arm64|ARM64|aarch64|AARCH64)")
+    set(PROJECT_ARCH "arm64")
+  elseif(_kinesis_arch_hint MATCHES "(x86_64|AMD64|amd64|x64|X64)")
+    set(PROJECT_ARCH "x86_64")
+  endif()
+endif()
+
 set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${CEF_ROOT}/cmake")
 find_package(CEF REQUIRED)
+
+# Normalize CEF path outputs so macro expansion never interprets Windows backslashes as escapes.
+if(DEFINED CEF_LIBCEF_DLL_WRAPPER_PATH)
+  file(TO_CMAKE_PATH "${CEF_LIBCEF_DLL_WRAPPER_PATH}" CEF_LIBCEF_DLL_WRAPPER_PATH)
+  string(REPLACE "\\" "/" CEF_LIBCEF_DLL_WRAPPER_PATH "${CEF_LIBCEF_DLL_WRAPPER_PATH}")
+endif()
+if(DEFINED CEF_LIB_DEBUG)
+  file(TO_CMAKE_PATH "${CEF_LIB_DEBUG}" CEF_LIB_DEBUG)
+  string(REPLACE "\\" "/" CEF_LIB_DEBUG "${CEF_LIB_DEBUG}")
+endif()
+if(DEFINED CEF_LIB_RELEASE)
+  file(TO_CMAKE_PATH "${CEF_LIB_RELEASE}" CEF_LIB_RELEASE)
+  string(REPLACE "\\" "/" CEF_LIB_RELEASE "${CEF_LIB_RELEASE}")
+endif()
+
+# Defensively strip x86-64 flags if not targeting x86_64 (e.g. ARM64/aarch64, MSVC, or macOS arm64).
+set(_kinesis_allow_m64 OFF)
+if(NOT MSVC AND (CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$"))
+  if((NOT PROJECT_ARCH OR PROJECT_ARCH STREQUAL "x86_64") AND (NOT APPLE OR NOT CMAKE_OSX_ARCHITECTURES MATCHES "arm64"))
+    set(_kinesis_allow_m64 ON)
+  endif()
+endif()
+if(NOT _kinesis_allow_m64)
+  list(REMOVE_ITEM CEF_COMPILER_FLAGS -m64 -march=x86-64)
+  list(REMOVE_ITEM CEF_LINKER_FLAGS -m64)
+endif()
 
 # Build official CEF C++ wrapper static library
 add_subdirectory(${CEF_LIBCEF_DLL_WRAPPER_PATH} libcef_dll_wrapper)
@@ -86,6 +143,11 @@ if(APPLE)
 
 elseif(WIN32)
   # Declare official CEF imported library target (libcef.lib)
+  if(POLICY CMP0219)
+    cmake_policy(SET CMP0219 NEW)
+  endif()
+  string(REPLACE "\\" "/" CEF_LIB_DEBUG "${CEF_LIB_DEBUG}")
+  string(REPLACE "\\" "/" CEF_LIB_RELEASE "${CEF_LIB_RELEASE}")
   ADD_LOGICAL_TARGET("libcef_lib" "${CEF_LIB_DEBUG}" "${CEF_LIB_RELEASE}")
   # kinesis_client.mm is pure standard C++ with zero Objective-C syntax
   set_source_files_properties(kinesis_client.mm PROPERTIES LANGUAGE CXX)
@@ -142,6 +204,11 @@ elseif(WIN32)
 
 else()
   # Linux (X11 / Wayland via CEF Views + optional libsecret keyring)
+  if(POLICY CMP0219)
+    cmake_policy(SET CMP0219 NEW)
+  endif()
+  string(REPLACE "\\" "/" CEF_LIB_DEBUG "${CEF_LIB_DEBUG}")
+  string(REPLACE "\\" "/" CEF_LIB_RELEASE "${CEF_LIB_RELEASE}")
   ADD_LOGICAL_TARGET("libcef_lib" "${CEF_LIB_DEBUG}" "${CEF_LIB_RELEASE}")
   find_package(PkgConfig QUIET)
   set_source_files_properties(kinesis_client.mm PROPERTIES LANGUAGE CXX)

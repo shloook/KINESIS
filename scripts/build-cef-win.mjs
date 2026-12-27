@@ -64,12 +64,15 @@ await Promise.all([
 console.log('2/4 Building native Chromium/CEF Windows host with CMake...');
 fs.mkdirSync(cmakeBuildDir, { recursive: true });
 const cmakeArch = arch === 'arm64' ? 'ARM64' : 'x64';
+const projectArch = arch === 'arm64' ? 'arm64' : 'x86_64';
+const cefRootArg = cefRoot.replace(/\\/g, '/');
 execFileSync(
   'cmake',
   [
-    '-S', path.join(rootDir, 'native/kinesis-cef'),
-    '-B', cmakeBuildDir,
-    `-DCEF_ROOT=${cefRoot}`,
+    '-S', path.join(rootDir, 'native/kinesis-cef').replace(/\\/g, '/'),
+    '-B', cmakeBuildDir.replace(/\\/g, '/'),
+    `-DCEF_ROOT=${cefRootArg}`,
+    `-DPROJECT_ARCH=${projectArch}`,
     '-A', cmakeArch,
   ],
   { stdio: 'inherit' }
