@@ -23,7 +23,7 @@ jobs:
             cef_platform: macosarm64
             artifact_path: release/chromium-mac-arm64/Kinesis.app
             label: macOS Apple Silicon (arm64)
-          - os: macos-13
+          - os: macos-14
             platform: mac
             arch: x64
             cef_platform: macosx64
