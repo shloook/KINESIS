@@ -201,7 +201,7 @@ class KinesisClient : public CefClient,
   bool OnOpenURLFromTab(CefRefPtr<CefBrowser> browser,
                         CefRefPtr<CefFrame> frame,
                         const CefString& target_url,
-                        WindowOpenDisposition target_disposition,
+                        CefRequestHandler::WindowOpenDisposition target_disposition,
                         bool user_gesture) override;
   CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(
       CefRefPtr<CefBrowser> browser,

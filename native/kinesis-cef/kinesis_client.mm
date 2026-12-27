@@ -334,7 +334,7 @@ bool KinesisClient::OnShowPermissionPrompt(
 bool KinesisClient::OnOpenURLFromTab(CefRefPtr<CefBrowser> browser,
                                      CefRefPtr<CefFrame> frame,
                                      const CefString& target_url,
-                                     WindowOpenDisposition target_disposition,
+                                     CefRequestHandler::WindowOpenDisposition target_disposition,
                                      bool user_gesture) {
   if (cb_ && !isShell_ && !target_url.empty()) {
     if (target_disposition == CEF_WOD_NEW_FOREGROUND_TAB ||
