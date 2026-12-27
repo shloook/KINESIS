@@ -388,16 +388,6 @@ export class VoiceEngine {
     speechAuth?: string | null;
     micAuth?: string | null;
   }> {
-    if (process.platform !== 'darwin') {
-      this.emitLog({
-        level: 'info',
-        action: 'voice.startup',
-        message: `Voice backend initialized for ${process.platform}.`,
-        meta: { platform: process.platform },
-      });
-      return { helperPath: null };
-    }
-
     if (this.nativeMacTranscriber) {
       this.emitLog({
         level:
@@ -409,6 +399,16 @@ export class VoiceEngine {
         meta: { backend: 'in-process-speech', speechAuth: this.nativeSpeechAuth, micAuth: this.nativeMicAuth },
       });
       return { helperPath: 'in-process:SFSpeechRecognizer', speechAuth: this.nativeSpeechAuth, micAuth: this.nativeMicAuth };
+    }
+
+    if (process.platform !== 'darwin') {
+      this.emitLog({
+        level: 'info',
+        action: 'voice.startup',
+        message: `Voice backend initialized for ${process.platform}.`,
+        meta: { platform: process.platform },
+      });
+      return { helperPath: null };
     }
 
     const helper = findMacSpeechHelper(this.resourcesPath);
@@ -493,58 +493,59 @@ export class VoiceEngine {
         { mode: 0o600 }
       );
 
-      if (process.platform === 'darwin') {
-        if (this.nativeMacTranscriber) {
+      if (this.nativeMacTranscriber) {
+        this.emitLog({
+          level: 'info',
+          action: 'voice.spawn',
+          message: `Transcribing in-process via Kinesis.app SFSpeechRecognizer (${safeLocale}).`,
+          meta: { locale: safeLocale, wavBytes: wavBytes.byteLength },
+        });
+        const nativeRes = await this.nativeMacTranscriber(tmpPath, safeLocale);
+        if (nativeRes.ok && nativeRes.text) {
           this.emitLog({
             level: 'info',
-            action: 'voice.spawn',
-            message: `Transcribing in-process via Kinesis.app SFSpeechRecognizer (${safeLocale}).`,
-            meta: { locale: safeLocale, wavBytes: wavBytes.byteLength },
+            action: 'voice.success',
+            message: `Transcribed ${nativeRes.text.length} chars via Kinesis.app (${safeLocale}).`,
           });
-          const nativeRes = await this.nativeMacTranscriber(tmpPath, safeLocale);
-          if (nativeRes.ok && nativeRes.text) {
-            this.emitLog({
-              level: 'info',
-              action: 'voice.success',
-              message: `Transcribed ${nativeRes.text.length} chars via Kinesis.app (${safeLocale}).`,
-            });
-            return nativeRes;
-          }
-          if (nativeRes.code === 'NOT_ALLOWED') {
-            const whisperText = await tryLocalWhisperFallback(tmpPath);
-            if (whisperText) {
-              this.emitLog({ level: 'info', action: 'voice.fallback', message: 'Transcribed via local Whisper fallback (Speech Recognition denied).' });
-              return { ok: true, text: whisperText };
-            }
-            this.emitLog({
-              level: 'info',
-              action: 'voice.permission',
-              message: 'Speech recognition permission is required.',
-            });
-            return { ...nativeRes, fallbackAllowed: true };
-          }
-          if (nativeRes.code === 'INVALID_AUDIO') {
-            this.emitLog({
-              level: 'warn',
-              action: 'voice.error',
-              message: nativeRes.error || 'Recorded audio clip was invalid.',
-            });
-            return nativeRes;
-          }
-          this.emitLog({
-            level: 'info',
-            action: 'voice.fallback',
-            message: 'Local speech recognition unavailable; switching to fallback.',
-          });
-          const whisperFirst = await tryLocalWhisperFallback(tmpPath);
-          if (whisperFirst) {
-            this.emitLog({ level: 'info', action: 'voice.fallback', message: 'Transcribed via local Whisper fallback.' });
-            return { ok: true, text: whisperFirst };
-          }
-          if (nativeRes.code === 'EXIT' || nativeRes.code === 'TIMEOUT') {
-            return { ...nativeRes, fallbackAllowed: true };
-          }
+          return nativeRes;
         }
+        if (nativeRes.code === 'NOT_ALLOWED') {
+          const whisperText = await tryLocalWhisperFallback(tmpPath);
+          if (whisperText) {
+            this.emitLog({ level: 'info', action: 'voice.fallback', message: 'Transcribed via local Whisper fallback (Speech Recognition denied).' });
+            return { ok: true, text: whisperText };
+          }
+          this.emitLog({
+            level: 'info',
+            action: 'voice.permission',
+            message: 'Speech recognition permission is required.',
+          });
+          return { ...nativeRes, fallbackAllowed: true };
+        }
+        if (nativeRes.code === 'INVALID_AUDIO') {
+          this.emitLog({
+            level: 'warn',
+            action: 'voice.error',
+            message: nativeRes.error || 'Recorded audio clip was invalid.',
+          });
+          return nativeRes;
+        }
+        this.emitLog({
+          level: 'info',
+          action: 'voice.fallback',
+          message: 'Local speech recognition unavailable; switching to fallback.',
+        });
+        const whisperFirst = await tryLocalWhisperFallback(tmpPath);
+        if (whisperFirst) {
+          this.emitLog({ level: 'info', action: 'voice.fallback', message: 'Transcribed via local Whisper fallback.' });
+          return { ok: true, text: whisperFirst };
+        }
+        if (nativeRes.code === 'EXIT' || nativeRes.code === 'TIMEOUT' || process.platform !== 'darwin') {
+          return { ...nativeRes, fallbackAllowed: nativeRes.fallbackAllowed ?? true };
+        }
+      }
+
+      if (process.platform === 'darwin') {
 
         const helper = findMacSpeechHelper(this.resourcesPath);
         if (!helper.path) {

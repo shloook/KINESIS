@@ -808,9 +808,12 @@ test('voice-engine: surfaces ENOENT, EACCES, signal, stderr & exit code separate
     const nonExecBin = path.join(tmpRes, 'bin', 'kinesis-speech');
     fs.mkdirSync(path.dirname(nonExecBin), { recursive: true });
     fs.writeFileSync(nonExecBin, '#!/bin/sh\nexit 0\n', { mode: 0o644 });
-    const eaccesRes = resolveMacSpeechHelper({ resourcesPath: tmpRes, baseDir: tmpRes, cwd: tmpRes });
-    assert.equal(eaccesRes.path, null);
-    assert.equal(eaccesRes.reason, 'EACCES');
+    // Windows NTFS does not enforce POSIX execute bits, so X_OK only checks existence there.
+    if (process.platform !== 'win32') {
+      const eaccesRes = resolveMacSpeechHelper({ resourcesPath: tmpRes, baseDir: tmpRes, cwd: tmpRes });
+      assert.equal(eaccesRes.path, null);
+      assert.equal(eaccesRes.reason, 'EACCES');
+    }
 
     fs.chmodSync(nonExecBin, 0o755);
     const okRes = resolveMacSpeechHelper({ resourcesPath: tmpRes, baseDir: tmpRes, cwd: tmpRes });
