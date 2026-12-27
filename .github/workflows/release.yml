@@ -92,9 +92,9 @@ jobs:
           set -euo pipefail
           mkdir -p third_party/cef
           ENCODED_VER="${CEF_VERSION//+/%2B}"
-          ARCHIVE="cef_binary_${CEF_VERSION}_${{ matrix.cef_platform }}_minimal.tar.bz2"
-          curl -fL "https://cef-builds.spotifycdn.com/cef_binary_${ENCODED_VER}_${{ matrix.cef_platform }}_minimal.tar.bz2" -o "third_party/cef/${ARCHIVE}"
-          tar -xjf "third_party/cef/${ARCHIVE}" -C third_party/cef
+          ARCHIVE="cef_binary_${CEF_VERSION}_${{ matrix.cef_platform }}_minimal.tar.xz"
+          curl -fL --retry 3 "https://cef-builds.spotifycdn.com/cef_binary_${ENCODED_VER}_${{ matrix.cef_platform }}_minimal.tar.xz" -o "third_party/cef/${ARCHIVE}"
+          tar -xJf "third_party/cef/${ARCHIVE}" -C third_party/cef
           rm -f "third_party/cef/${ARCHIVE}"
 
       - name: Build macOS CEF bundle
