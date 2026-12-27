@@ -165,18 +165,22 @@ class KinesisHelperApp : public CefApp, public CefRenderProcessHandler {
 
 }  // namespace
 
+#if defined(_WIN32)
+int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int) {
+  CefMainArgs main_args(hInstance);
+  CefRefPtr<KinesisHelperApp> app(new KinesisHelperApp());
+  return CefExecuteProcess(main_args, app, nullptr);
+}
+#else
 int main(int argc, char* argv[]) {
 #if defined(__APPLE__)
   CefScopedLibraryLoader library_loader;
   if (!library_loader.LoadInHelper()) {
     return 1;
   }
-  CefMainArgs main_args(argc, argv);
-#elif defined(_WIN32)
-  CefMainArgs main_args(GetModuleHandle(nullptr));
-#else
-  CefMainArgs main_args(argc, argv);
 #endif
+  CefMainArgs main_args(argc, argv);
   CefRefPtr<KinesisHelperApp> app(new KinesisHelperApp());
   return CefExecuteProcess(main_args, app, nullptr);
 }
+#endif

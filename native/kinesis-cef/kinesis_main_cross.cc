@@ -14,17 +14,22 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <sstream>
 #include <string>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 #if defined(_WIN32)
   #ifndef WIN32_LEAN_AND_MEAN
     #define WIN32_LEAN_AND_MEAN
   #endif
+  // Include winsock2.h before windows.h so windows.h doesn't pull in winsock.h v1.1.
+  #include <winsock2.h>
+  #include <ws2tcpip.h>
   #include <windows.h>
 #else
   #include <fcntl.h>

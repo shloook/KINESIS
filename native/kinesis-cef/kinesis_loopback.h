@@ -1,6 +1,7 @@
 #ifndef KINESIS_LOOPBACK_H_
 #define KINESIS_LOOPBACK_H_
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
