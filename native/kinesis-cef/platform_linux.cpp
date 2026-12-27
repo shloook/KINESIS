@@ -75,11 +75,14 @@ bool SpawnDetached(const std::vector<std::string>& args) {
 
 #ifdef KINESIS_HAVE_LIBSECRET
 const SecretSchema* GetVaultSchema() {
-  static const SecretSchema schema = {
-      "dev.kinesis.browser.vault",
-      SECRET_SCHEMA_NONE,
-      {{"account", SECRET_SCHEMA_ATTRIBUTE_STRING}, {nullptr, SECRET_SCHEMA_ATTRIBUTE_STRING}},
-  };
+  static const SecretSchema schema = []() {
+    SecretSchema s{};
+    s.name = "dev.kinesis.browser.vault";
+    s.flags = SECRET_SCHEMA_NONE;
+    s.attributes[0].name = "account";
+    s.attributes[0].type = SECRET_SCHEMA_ATTRIBUTE_STRING;
+    return s;
+  }();
   return &schema;
 }
 #endif
@@ -125,27 +128,29 @@ std::string LoadOrCreateOsVaultKeyBase64(const std::string& userDataDir, bool sk
   if (skipVault) return "";
 
 #ifdef KINESIS_HAVE_LIBSECRET
-  GError* err = nullptr;
-  gchar* stored = secret_password_lookup_sync(
-      GetVaultSchema(), nullptr, &err, "account", "local-vault-key-v1", nullptr);
-  if (stored) {
-    std::string val(stored);
-    secret_password_free(stored);
-    if (!val.empty()) return val;
-  }
-  if (err) g_error_free(err);
+  {
+    GError* err = nullptr;
+    gchar* stored = secret_password_lookup_sync(
+        GetVaultSchema(), nullptr, &err, "account", "local-vault-key-v1", nullptr);
+    if (stored) {
+      std::string val(stored);
+      secret_password_free(stored);
+      if (!val.empty()) return val;
+    }
+    if (err) g_error_free(err);
 
-  uint8_t keyBytes[32];
-  if (GenerateRandomBytes(keyBytes, sizeof(keyBytes))) {
-    std::string b64 = Base64Encode(keyBytes, sizeof(keyBytes));
-    std::memset(keyBytes, 0, sizeof(keyBytes));
-    GError* storeErr = nullptr;
-    gboolean ok = secret_password_store_sync(
-        GetVaultSchema(), SECRET_COLLECTION_DEFAULT,
-        "Kinesis Local Vault Key", b64.c_str(), nullptr, &storeErr,
-        "account", "local-vault-key-v1", nullptr);
-    if (storeErr) g_error_free(storeErr);
-    if (ok) return b64;
+    uint8_t keyBytes[32];
+    if (GenerateRandomBytes(keyBytes, sizeof(keyBytes))) {
+      std::string b64 = Base64Encode(keyBytes, sizeof(keyBytes));
+      std::memset(keyBytes, 0, sizeof(keyBytes));
+      GError* storeErr = nullptr;
+      gboolean ok = secret_password_store_sync(
+          GetVaultSchema(), SECRET_COLLECTION_DEFAULT,
+          "Kinesis Local Vault Key", b64.c_str(), nullptr, &storeErr,
+          "account", "local-vault-key-v1", nullptr);
+      if (storeErr) g_error_free(storeErr);
+      if (ok) return b64;
+    }
   }
 #endif
 
