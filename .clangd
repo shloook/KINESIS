@@ -1,0 +1,5 @@
+CompileFlags:
+  CompilationDatabase: third_party/cef-build
+Diagnostics:
+  Suppress:
+    - missing-field-initializers

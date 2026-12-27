@@ -1,0 +1,216 @@
+@import "tailwindcss";
+@import "./theme.css";
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-size: 16px;
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-primary);
+  background: transparent;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  font-synthesis-weight: none;
+  user-select: none;
+}
+
+svg {
+  shape-rendering: geometricPrecision;
+}
+
+img.quick-access-icon,
+.icon-raster {
+  image-rendering: -webkit-optimize-contrast;
+  object-fit: contain;
+}
+
+svg.lucide {
+  stroke-width: 1.85;
+  stroke-linecap: square;
+  stroke-linejoin: miter;
+}
+
+input,
+textarea,
+code,
+pre,
+.selectable {
+  user-select: text;
+}
+
+code,
+pre,
+.font-mono,
+.omnibox-url,
+.session-badge {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.app-drag {
+  -webkit-app-region: drag;
+}
+
+.app-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+.kinesis-surface {
+  background-color: var(--k-bg-base);
+}
+
+.kinesis-panel {
+  background-color: var(--k-bg-elevated);
+  border-color: var(--k-border);
+}
+
+.kinesis-card {
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  box-shadow: none;
+  transition:
+    background-color var(--dur-theme) ease-out,
+    color var(--dur-theme) ease-out,
+    border-color var(--dur-theme) ease-out;
+}
+
+/* Scoped hover: passive container cards stay calm; only interactive cards respond */
+button.kinesis-card:hover,
+a.kinesis-card:hover,
+[role="button"].kinesis-card:hover,
+.kinesis-card--interactive:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+}
+
+.kinesis-tab-indicator {
+  background: var(--k-indicator-gradient);
+}
+
+.kinesis-frosted {
+  background: var(--surface-elevated);
+  box-shadow: none;
+}
+
+.kinesis-tab-pill-active {
+  background: var(--surface-base);
+  border: 1px solid var(--border-strong);
+  box-shadow: none;
+}
+
+.kinesis-tab-pill-idle {
+  background: transparent;
+  border: 1px solid transparent;
+}
+
+.kinesis-tab-pill-idle:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-subtle);
+}
+
+.kinesis-scroll::-webkit-scrollbar {
+  width: 0.4375rem;
+  height: 0.4375rem;
+}
+
+.kinesis-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.kinesis-scroll::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text-secondary) 28%, transparent);
+  border-radius: 9999px;
+}
+
+.kinesis-scroll::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--text-secondary) 46%, transparent);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@keyframes kinesis-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(350%);
+  }
+}
+
+.kinesis-loading-bar {
+  animation: kinesis-indeterminate 1.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes kinesis-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(-0.1875rem) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.kinesis-pop {
+  animation: kinesis-fade-in var(--dur-surface) var(--ease-kinesis) forwards;
+}
+
+@keyframes kinesis-slide-up {
+  from {
+    opacity: 0;
+    transform: translateY(0.5rem);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.kinesis-slide-up {
+  animation: kinesis-slide-up var(--dur-surface) var(--ease-kinesis) forwards;
+}
+
+/* Native PDF content layer isolation — prevents global OLED dark overrides from leaking into PDF.js */
+[data-pdf-native="true"] {
+  isolation: isolate;
+  color-scheme: light;
+  filter: none;
+  background-color: #f4f4f5;
+  color: #18181b;
+  --bg-primary: #f4f4f5;
+  --bg-elevated: #ffffff;
+  --bg-surface: #ffffff;
+  --text-primary: #18181b;
+  --text-secondary: #3f3f46;
+  --text-muted: #71717a;
+  --k-bg-base: #f4f4f5;
+  --k-bg-elevated: #ffffff;
+  --k-bg-surface: #ffffff;
+  --k-text-primary: #18181b;
+  --k-text-secondary: #3f3f46;
+  --k-text-muted: #71717a;
+}
+
+[data-pdf-native="true"] canvas {
+  filter: none !important;
+  background-color: #ffffff;
+}

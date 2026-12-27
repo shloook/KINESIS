@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+  <dict>
+    <key>CFBundleIdentifier</key>
+    <string>dev.kinesis.browser.speech-helper</string>
+    <key>CFBundleName</key>
+    <string>kinesis-speech</string>
+    <key>CFBundleExecutable</key>
+    <string>kinesis-speech</string>
+    <key>CFBundleVersion</key>
+    <string>1.0.0</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0.0</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Kinesis uses your microphone for voice search when you click the mic button.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Kinesis uses on-device speech recognition to transcribe your voice search queries locally.</string>
+  </dict>
+</plist>

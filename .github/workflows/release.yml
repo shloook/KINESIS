@@ -1,0 +1,208 @@
+name: Kinesis Cross-Platform Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+env:
+  CEF_VERSION: "156.0.35+gee5e2fa+chromium-156.0.8078.149"
+
+jobs:
+  build:
+    name: Build (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            platform: mac
+            arch: arm64
+            cef_platform: macosarm64
+            artifact_path: release/chromium-mac-arm64/Kinesis.app
+            label: macOS Apple Silicon (arm64)
+          - os: macos-13
+            platform: mac
+            arch: x64
+            cef_platform: macosx64
+            artifact_path: release/chromium-mac-x64/Kinesis.app
+            label: macOS Intel (x64)
+          - os: windows-latest
+            platform: win
+            arch: x64
+            cef_platform: windows64
+            artifact_path: release/chromium-win-x64/Kinesis
+            label: Windows (x64)
+          - os: windows-latest
+            platform: win
+            arch: arm64
+            cef_platform: windowsarm64
+            artifact_path: release/chromium-win-arm64/Kinesis
+            label: Windows (arm64)
+          - os: ubuntu-latest
+            platform: linux
+            arch: x64
+            cef_platform: linux64
+            artifact_path: release/chromium-linux-x64/Kinesis
+            label: Linux (x64)
+          - os: ubuntu-24.04-arm
+            platform: linux
+            arch: arm64
+            cef_platform: linuxarm64
+            artifact_path: release/chromium-linux-arm64/Kinesis
+            label: Linux (arm64)
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install Linux build dependencies
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build pkg-config libsecret-1-dev libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 libpango-1.0-0 libcairo2 xvfb
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run core tests
+        run: npm test
+
+      - name: Build renderer
+        run: npm run build:renderer
+
+      - name: Build icons & voice helper (macOS)
+        if: matrix.platform == 'mac'
+        run: npm run build:icons && npm run build:voice
+
+      - name: Download official CEF minimal binary distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p third_party/cef
+          ENCODED_VER="${CEF_VERSION//+/%2B}"
+          ARCHIVE="cef_binary_${CEF_VERSION}_${{ matrix.cef_platform }}_minimal.tar.bz2"
+          curl -fL "https://cef-builds.spotifycdn.com/cef_binary_${ENCODED_VER}_${{ matrix.cef_platform }}_minimal.tar.bz2" -o "third_party/cef/${ARCHIVE}"
+          tar -xjf "third_party/cef/${ARCHIVE}" -C third_party/cef
+          rm -f "third_party/cef/${ARCHIVE}"
+
+      - name: Build macOS CEF bundle
+        if: matrix.platform == 'mac'
+        env:
+          KINESIS_ARCH: ${{ matrix.arch }}
+          KINESIS_DOWNLOAD_NODE: "1"
+        run: node scripts/build-cef.mjs
+
+      - name: Build Windows CEF package
+        if: matrix.platform == 'win'
+        env:
+          KINESIS_ARCH: ${{ matrix.arch }}
+          KINESIS_DOWNLOAD_NODE: "1"
+        run: node scripts/build-cef-win.mjs
+
+      - name: Build Linux CEF package
+        if: matrix.platform == 'linux'
+        env:
+          KINESIS_ARCH: ${{ matrix.arch }}
+          KINESIS_DOWNLOAD_NODE: "1"
+        run: node scripts/build-cef-linux.mjs
+
+      - name: Verify bundled Node runtime and secret hygiene
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ matrix.platform }}" = "mac" ]; then
+            NODE_BIN="${{ matrix.artifact_path }}/Contents/Resources/bin/node"
+          elif [ "${{ matrix.platform }}" = "win" ]; then
+            NODE_BIN="${{ matrix.artifact_path }}/resources/bin/node.exe"
+          else
+            NODE_BIN="${{ matrix.artifact_path }}/resources/bin/node"
+          fi
+          test -f "$NODE_BIN"
+          if [ "${{ matrix.platform }}" != "win" ]; then
+            test -x "$NODE_BIN"
+          fi
+          ENV_FILES="$(find "${{ matrix.artifact_path }}" -name '.env*' -print)"
+          if [ -n "$ENV_FILES" ]; then
+            echo "Found forbidden .env files in bundle:"
+            echo "$ENV_FILES"
+            exit 1
+          fi
+
+      - name: Startup smoke test (macOS)
+        if: matrix.platform == 'mac'
+        shell: bash
+        run: |
+          set -euo pipefail
+          SMOKE_DIR="$RUNNER_TEMP/kinesis-smoke"
+          rm -rf "$SMOKE_DIR"
+          LOG_FILE="$RUNNER_TEMP/kinesis-smoke.log"
+          KINESIS_SMOKE_TEST=1 KINESIS_MOCK_KEYCHAIN=1 KINESIS_USER_DATA_DIR="$SMOKE_DIR" \
+            perl -e 'alarm 60; exec @ARGV' -- \
+            "${{ matrix.artifact_path }}/Contents/MacOS/Kinesis" >"$LOG_FILE" 2>&1
+          cat "$LOG_FILE"
+          grep -q "KINESIS_NATIVE_HOST_E2E_OK" "$LOG_FILE"
+
+      - name: Startup smoke test (Linux)
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          SMOKE_DIR="$RUNNER_TEMP/kinesis-smoke"
+          rm -rf "$SMOKE_DIR"
+          LOG_FILE="$RUNNER_TEMP/kinesis-smoke.log"
+          xvfb-run -a env KINESIS_SMOKE_TEST=1 KINESIS_MOCK_KEYCHAIN=1 KINESIS_USER_DATA_DIR="$SMOKE_DIR" \
+            timeout 60 "${{ matrix.artifact_path }}/Kinesis" >"$LOG_FILE" 2>&1
+          cat "$LOG_FILE"
+          grep -q "KINESIS_CROSS_SMOKE_OK" "$LOG_FILE"
+
+      - name: Startup smoke test (Windows x64)
+        if: matrix.platform == 'win' && matrix.arch == 'x64'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $smokeDir = Join-Path $env:RUNNER_TEMP "kinesis-smoke"
+          if (Test-Path $smokeDir) { Remove-Item -Recurse -Force $smokeDir }
+          $outLog = Join-Path $env:RUNNER_TEMP "kinesis-smoke.out.log"
+          $errLog = Join-Path $env:RUNNER_TEMP "kinesis-smoke.err.log"
+          $exe = Join-Path "${{ matrix.artifact_path }}" "Kinesis.exe"
+          $env:KINESIS_SMOKE_TEST = "1"
+          $env:KINESIS_MOCK_KEYCHAIN = "1"
+          $env:KINESIS_USER_DATA_DIR = $smokeDir
+          $proc = Start-Process -FilePath $exe -PassThru -NoNewWindow `
+            -RedirectStandardOutput $outLog -RedirectStandardError $errLog
+          if (-not $proc.WaitForExit(60000)) {
+            $proc.Kill()
+            if (Test-Path $outLog) { Get-Content $outLog }
+            if (Test-Path $errLog) { Get-Content $errLog }
+            throw "Kinesis Windows smoke test timed out."
+          }
+          $out = if (Test-Path $outLog) { Get-Content $outLog -Raw } else { "" }
+          if ($out) { Write-Output $out }
+          if (Test-Path $errLog) { Get-Content $errLog }
+          if ($proc.ExitCode -ne 0) {
+            throw "Kinesis Windows smoke test exited with code $($proc.ExitCode)."
+          }
+          if ($out -notmatch "KINESIS_CROSS_SMOKE_OK") {
+            throw "Missing KINESIS_CROSS_SMOKE_OK marker in smoke output."
+          }
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: kinesis-${{ matrix.platform }}-${{ matrix.arch }}
+          path: |
+            ${{ matrix.artifact_path }}
+            dist/
+          if-no-files-found: error

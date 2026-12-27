@@ -1,0 +1,16 @@
+export const GRAPH_IPC_CHANNELS = {
+  QUERY_SUBGRAPH: 'kinesis:graph:query-subgraph',
+  SEARCH_NODES: 'kinesis:graph:search-nodes',
+  GET_NODE_CONTEXT: 'kinesis:graph:get-node-context',
+  PIN_NODE: 'kinesis:graph:pin-node',
+  DELETE_NODE: 'kinesis:graph:delete-node',
+  GET_STATS: 'kinesis:graph:get-stats',
+  GET_SETTINGS: 'kinesis:graph:get-settings',
+  UPDATE_SETTINGS: 'kinesis:graph:update-settings',
+  EXPORT_ENCRYPTED: 'kinesis:graph:export-encrypted',
+  IMPORT_ENCRYPTED: 'kinesis:graph:import-encrypted',
+  PRUNE_EXPIRED: 'kinesis:graph:prune-expired',
+  SHRED_MEMORY: 'kinesis:graph:shred-memory',
+  SEED_DEMO_CONTEXT: 'kinesis:graph:seed-demo-context',
+  EVENT_GRAPH_UPDATED: 'kinesis:graph:event-updated',
+} as const;

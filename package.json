@@ -1,0 +1,49 @@
+{
+  "name": "kinesis-browser",
+  "productName": "Kinesis",
+  "version": "2.0.0",
+  "description": "Kinesis — A modern, privacy-first modular browser built on a Chromium/CEF native shell + Node Core engine (zero Electron).",
+  "main": "dist-host/engine-daemon.cjs",
+  "type": "module",
+  "private": true,
+  "author": {
+    "name": "Kinesis Team",
+    "email": "hello@kinesis.dev"
+  },
+  "homepage": "https://github.com/kinesis-browser/kinesis",
+  "scripts": {
+    "build:renderer": "vite build",
+    "build:host": "node scripts/build-host.mjs",
+    "build:cef": "node scripts/build-cef.mjs",
+    "build:cef:win": "node scripts/build-cef-win.mjs",
+    "build:cef:linux": "node scripts/build-cef-linux.mjs",
+    "build:icons": "node scripts/generate-icons.mjs",
+    "build:voice": "node scripts/build-voice-helper.mjs",
+    "build": "npm run build:icons && npm run build:voice && npm run build:renderer && npm run build:cef",
+    "start": "open release/chromium-mac-arm64/Kinesis.app",
+    "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit",
+    "test": "node scripts/run-tests.mjs"
+  },
+  "dependencies": {
+    "@cliqz/adblocker": "^1.34.0",
+    "d3-force": "^3.0.1",
+    "lucide-react": "^0.487.0",
+    "pdfjs-dist": "^6.5.438",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "xlsx": "^0.18.5",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.0",
+    "@types/d3-force": "^3.0.10",
+    "@types/node": "^22.13.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "esbuild": "^0.25.0",
+    "tailwindcss": "^4.1.0",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0"
+  }
+}
