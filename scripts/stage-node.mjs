@@ -53,6 +53,20 @@ if (fs.existsSync(localVendor)) {
   process.exit(0);
 }
 
+function findFileRecursive(dir, targetName) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isFile() && entry.name.toLowerCase() === targetName.toLowerCase()) {
+      return full;
+    }
+    if (entry.isDirectory()) {
+      const hit = findFileRecursive(full, targetName);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
 if (process.env.KINESIS_DOWNLOAD_NODE === '1') {
   const archiveExt = isWin ? 'zip' : 'tar.xz';
   const slug = `node-v${DEFAULT_NODE_VERSION}-${normPlatform}-${targetArch}`;
@@ -66,15 +80,33 @@ if (process.env.KINESIS_DOWNLOAD_NODE === '1') {
   if (!resp.ok) throw new Error(`Failed downloading Node runtime: ${resp.status} ${resp.statusText}`);
   fs.writeFileSync(archivePath, Buffer.from(await resp.arrayBuffer()));
   if (isWin) {
-    execFileSync('powershell', [
-      '-NoProfile',
-      '-Command',
-      `Expand-Archive -Path '${archivePath}' -DestinationPath '${tmpDir}' -Force`,
-    ], { stdio: 'inherit' });
-    copyExecutable(path.join(tmpDir, slug, 'node.exe'));
+    // Prefer built-in bsdtar for speed and reliable non-zero exit codes; fall back to PowerShell.
+    try {
+      execFileSync('tar', ['-xf', archivePath, '-C', tmpDir], { stdio: 'inherit' });
+    } catch {
+      const psArchive = archivePath.replace(/'/g, "''");
+      const psDest = tmpDir.replace(/'/g, "''");
+      execFileSync('powershell', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; Expand-Archive -LiteralPath '${psArchive}' -DestinationPath '${psDest}' -Force`,
+      ], { stdio: 'inherit' });
+    }
+    const expected = path.join(tmpDir, slug, 'node.exe');
+    const found = fs.existsSync(expected) ? expected : findFileRecursive(tmpDir, 'node.exe');
+    if (!found) {
+      throw new Error(`node.exe not found after extracting ${archivePath}. Contents: ${fs.readdirSync(tmpDir).join(', ')}`);
+    }
+    copyExecutable(found);
   } else {
     execFileSync('tar', ['-xf', archivePath, '-C', tmpDir], { stdio: 'inherit' });
-    copyExecutable(path.join(tmpDir, slug, 'bin', 'node'));
+    const expected = path.join(tmpDir, slug, 'bin', 'node');
+    const found = fs.existsSync(expected) ? expected : findFileRecursive(tmpDir, 'node');
+    if (!found) {
+      throw new Error(`node binary not found after extracting ${archivePath}. Contents: ${fs.readdirSync(tmpDir).join(', ')}`);
+    }
+    copyExecutable(found);
   }
   fs.rmSync(tmpDir, { recursive: true, force: true });
   process.exit(0);

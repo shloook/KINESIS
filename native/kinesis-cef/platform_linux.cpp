@@ -163,9 +163,15 @@ std::string LoadOrCreateOsVaultKeyBase64(const std::string& userDataDir, bool sk
   std::memset(keyBytes, 0, sizeof(keyBytes));
   int fd = open(keyPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
   if (fd >= 0) {
-    (void)write(fd, b64.data(), b64.size());
+    size_t off = 0;
+    while (off < b64.size()) {
+      ssize_t n = write(fd, b64.data() + off, b64.size() - off);
+      if (n <= 0) break;
+      off += static_cast<size_t>(n);
+    }
     close(fd);
-    return b64;
+    if (off == b64.size()) return b64;
+    unlink(keyPath.c_str());
   }
   return "";
 }
