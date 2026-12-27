@@ -13,6 +13,7 @@ jobs:
   build:
     name: Build (${{ matrix.label }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
@@ -110,6 +111,31 @@ jobs:
           KINESIS_ARCH: ${{ matrix.arch }}
           KINESIS_DOWNLOAD_NODE: "1"
         run: node scripts/build-cef-win.mjs
+
+      - name: Allocate swap space (Linux)
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          CURRENT_SWAP_KB="$(awk '/^SwapTotal:/ {print $2}' /proc/meminfo)"
+          if [ "${CURRENT_SWAP_KB:-0}" -ge 8388608 ]; then
+            echo "Swap already configured (${CURRENT_SWAP_KB} kB); skipping allocation."
+            swapon --show
+            exit 0
+          fi
+          SWAP_FILE="/swapfile.kinesis"
+          if [ -d /mnt ] && [ "$(df -Pk /mnt | awk 'NR==2 {print $4}')" -gt "$(df -Pk / | awk 'NR==2 {print $4}')" ]; then
+            SWAP_FILE="/mnt/swapfile.kinesis"
+          fi
+          sudo rm -f "$SWAP_FILE"
+          if ! sudo fallocate -l 8G "$SWAP_FILE"; then
+            sudo dd if=/dev/zero of="$SWAP_FILE" bs=1M count=8192 status=none
+          fi
+          sudo chmod 600 "$SWAP_FILE"
+          sudo mkswap "$SWAP_FILE"
+          sudo swapon "$SWAP_FILE"
+          free -h
+          swapon --show
 
       - name: Build Linux CEF package
         if: matrix.platform == 'linux'
