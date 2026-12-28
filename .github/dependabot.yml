@@ -9,6 +9,15 @@ updates:
       timezone: "UTC"
     open-pull-requests-limit: 10
     groups:
+      vite-stack:
+        patterns:
+          - "vite"
+          - "@vitejs/plugin-react"
+          - "@tailwindcss/vite"
+        update-types:
+          - "major"
+          - "minor"
+          - "patch"
       npm-minor-and-patch:
         update-types:
           - "minor"
