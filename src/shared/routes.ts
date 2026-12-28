@@ -9,6 +9,7 @@ export const INTERNAL_ROUTES: Record<InternalRoute, { title: string; subtitle: s
   memory: { title: 'Memory Graph', subtitle: 'Local neural context & mind-map', url: 'kinesis://memory' },
   bookmarks: { title: 'Bookmarks', subtitle: 'Saved links & collections', url: 'kinesis://bookmarks' },
   history: { title: 'History', subtitle: 'Visited pages', url: 'kinesis://history' },
+  downloads: { title: 'Downloads', subtitle: 'Local download history & files', url: 'kinesis://downloads' },
   plugins: { title: 'Plugins & Themes', subtitle: 'Developer & Community Hub', url: 'kinesis://plugins' },
   privacy: { title: 'Privacy Shield', subtitle: 'Blockers & anti-fingerprinting', url: 'kinesis://privacy' },
   settings: { title: 'Settings', subtitle: 'Preferences, search & workspaces', url: 'kinesis://settings' },

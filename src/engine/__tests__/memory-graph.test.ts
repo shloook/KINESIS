@@ -232,3 +232,171 @@ test('engine & ipc-contracts: end-to-end encrypted ingestion, seed, export/impor
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('two-tier retention: 30-day default, opt-in All-Time persistence, non-destructive filters & corrupt-load guard', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kinesis-retention-'));
+  const fixedKey = crypto.randomBytes(32);
+  const mockSafeStorage = {
+    isEncryptionAvailable: () => true,
+    encryptString: (plain: string) => {
+      const iv = crypto.randomBytes(12);
+      const cipher = crypto.createCipheriv('aes-256-gcm', fixedKey, iv);
+      const enc = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+      return Buffer.concat([iv, cipher.getAuthTag(), enc]);
+    },
+    decryptString: (buf: Buffer) => {
+      const iv = buf.subarray(0, 12);
+      const tag = buf.subarray(12, 28);
+      const enc = buf.subarray(28);
+      const decipher = crypto.createDecipheriv('aes-256-gcm', fixedKey, iv);
+      decipher.setAuthTag(tag);
+      return Buffer.concat([decipher.update(enc), decipher.final()]).toString('utf8');
+    },
+  };
+
+  try {
+    const now = Date.now();
+    const dayMs = 24 * 60 * 60 * 1000;
+
+    // 1. Default setting is false; recent entries survive close/restart without wiping.
+    const e1 = new MemoryGraphEngine({ storageDir: tmpDir, safeStorage: mockSafeStorage });
+    assert.equal(e1.getSettings().memory_keep_all_time, false);
+    assert.equal(e1.getSettings().ttlDays, 30);
+    e1.ingestCapturedEvent({
+      url: 'https://recent.example/page',
+      title: 'Recent Entry',
+      transitionType: 'typed',
+      tabId: 't1',
+      workspaceId: 'personal',
+      timestamp: now - 2 * dayMs,
+    });
+    e1.updateSettings({ memory_keep_all_time: true });
+    e1.ingestCapturedEvent({
+      url: 'https://archive.example/old',
+      title: 'Archived Old Entry',
+      transitionType: 'typed',
+      tabId: 't2',
+      workspaceId: 'personal',
+      timestamp: now - 45 * dayMs,
+    });
+    e1.close();
+
+    // 2. Restart with memory_keep_all_time=true: 45-day-old entry is NOT pruned.
+    const e2 = new MemoryGraphEngine({ storageDir: tmpDir, safeStorage: mockSafeStorage });
+    assert.equal(e2.getSettings().memory_keep_all_time, true);
+    const allPagesBefore = e2.querySubgraph({ nodeTypes: ['page'] }).nodes;
+    assert.equal(allPagesBefore.length, 2);
+    assert.equal(e2.pruneExpired().prunedNodes, 0);
+
+    // 3. Time filters (1d, 7d, 30d, All) filter strictly without deleting records.
+    assert.equal(e2.querySubgraph({ nodeTypes: ['page'], timeRange: [now - dayMs, now] }).nodes.length, 0);
+    assert.equal(e2.querySubgraph({ nodeTypes: ['page'], timeRange: [now - 7 * dayMs, now] }).nodes.length, 1);
+    assert.equal(e2.querySubgraph({ nodeTypes: ['page'], timeRange: [now - 30 * dayMs, now] }).nodes.length, 1);
+    assert.equal(e2.querySubgraph({ nodeTypes: ['page'] }).nodes.length, 2);
+
+    // 4. Disabling memory_keep_all_time reverts to 30-day retention and prunes stale entries only.
+    e2.updateSettings({ memory_keep_all_time: false });
+    const afterRevert = e2.querySubgraph({ nodeTypes: ['page'] }).nodes;
+    assert.equal(afterRevert.length, 1);
+    assert.equal(afterRevert[0].uri, 'https://recent.example/page');
+    e2.close();
+
+    // 5. Corrupt/empty store on disk must never be overwritten on close/flushSync.
+    const dbPath = path.join(tmpDir, 'memory-graph.db.enc');
+    const corruptPayload = Buffer.from('corrupt-saved-history-bytes');
+    fs.writeFileSync(dbPath, corruptPayload);
+    const e3 = new MemoryGraphEngine({ storageDir: tmpDir, safeStorage: mockSafeStorage });
+    e3.ensureHydrated();
+    e3.ingestCapturedEvent({
+      url: 'https://after-corrupt.example/',
+      title: 'Should Not Overwrite',
+      transitionType: 'typed',
+      tabId: 't3',
+      workspaceId: 'personal',
+      timestamp: now,
+    });
+    e3.close();
+    assert.deepEqual(fs.readFileSync(dbPath), corruptPayload);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('vault safety & history backfill: preserves key/db on decrypt failure, dedups corrupt backups & backfills history', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kinesis-backfill-'));
+  const keyA = crypto.randomBytes(32);
+  const keyB = crypto.randomBytes(32);
+  const makeSafeStorage = (k: Buffer) => ({
+    isEncryptionAvailable: () => true,
+    encryptString: (plain: string) => {
+      const iv = crypto.randomBytes(12);
+      const cipher = crypto.createCipheriv('aes-256-gcm', k, iv);
+      const enc = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+      return Buffer.concat([iv, cipher.getAuthTag(), enc]);
+    },
+    decryptString: (buf: Buffer) => {
+      const decipher = crypto.createDecipheriv('aes-256-gcm', k, buf.subarray(0, 12));
+      decipher.setAuthTag(buf.subarray(12, 28));
+      return Buffer.concat([decipher.update(buf.subarray(28)), decipher.final()]).toString('utf8');
+    },
+  });
+
+  try {
+    const now = Date.now();
+    // 1. Seed & persist encrypted graph with Key A
+    const e1 = new MemoryGraphEngine({ storageDir: tmpDir, safeStorage: makeSafeStorage(keyA) });
+    e1.ingestCapturedEvent({
+      url: 'https://github.com/shloook/KINESIS',
+      title: 'Kinesis Repo',
+      transitionType: 'typed',
+      tabId: 't1',
+      workspaceId: 'personal',
+      timestamp: now,
+    });
+    e1.close();
+
+    const keyPath = path.join(tmpDir, 'graph-master.key.enc');
+    const dbPath = path.join(tmpDir, 'memory-graph.db.enc');
+    const originalKeyFile = fs.readFileSync(keyPath);
+    const originalDbFile = fs.readFileSync(dbPath);
+
+    // 2. Reopen twice with mismatched Key B: NEVER overwrite key file or DB file, NEVER spam duplicate backups
+    for (let i = 0; i < 2; i += 1) {
+      const mismatch = new MemoryGraphEngine({ storageDir: tmpDir, safeStorage: makeSafeStorage(keyB) });
+      const count = mismatch.backfillFromHistory([
+        { url: 'https://react.dev/learn', title: 'React Docs', workspaceId: 'personal', visitedAt: now - 5000 },
+        { url: 'https://developer.mozilla.org', title: 'MDN', workspaceId: 'work', visitedAt: now - 1000 },
+      ]);
+      assert.equal(count, 2);
+      assert.equal(mismatch.querySubgraph({ nodeTypes: ['page'] }).nodes.length, 2);
+      mismatch.close();
+    }
+    assert.deepEqual(fs.readFileSync(keyPath), originalKeyFile);
+    assert.deepEqual(fs.readFileSync(dbPath), originalDbFile);
+    const corruptBackups = fs.readdirSync(tmpDir).filter((f) => f.includes('.corrupt-'));
+    assert.equal(corruptBackups.length, 1);
+
+    // 3. Reopening with original Key A still decrypts intact saved graph cleanly!
+    const recovered = new MemoryGraphEngine({ storageDir: tmpDir, safeStorage: makeSafeStorage(keyA) });
+    const pages = recovered.querySubgraph({ nodeTypes: ['page'] }).nodes;
+    assert.equal(pages.length, 1);
+    assert.equal(pages[0].uri, 'https://github.com/shloook/KINESIS');
+    recovered.close();
+
+    // 4. Fresh profile backfills history and persists encrypted across restarts
+    const freshDir = path.join(tmpDir, 'fresh');
+    const f1 = new MemoryGraphEngine({ storageDir: freshDir, safeStorage: makeSafeStorage(keyA) });
+    assert.equal(
+      f1.backfillFromHistory([
+        { url: 'https://news.ycombinator.com', title: 'Hacker News', workspaceId: 'personal', visitedAt: now - 3000 },
+      ]),
+      1
+    );
+    f1.close();
+    const f2 = new MemoryGraphEngine({ storageDir: freshDir, safeStorage: makeSafeStorage(keyA) });
+    assert.equal(f2.querySubgraph({ nodeTypes: ['page'] }).nodes.length, 1);
+    f2.close();
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

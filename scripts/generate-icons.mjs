@@ -10,6 +10,21 @@ const iconsDir = path.join(buildDir, 'icons');
 
 fs.mkdirSync(iconsDir, { recursive: true });
 
+// Preserve the custom raster logo assets when build/logo-source.png is present so CI never
+// overwrites the brand icon with the legacy procedural fallback.
+const customLogoPath = path.join(buildDir, 'logo-source.png');
+const iconSizes = [16, 32, 48, 64, 128, 256, 512];
+if (fs.existsSync(customLogoPath)) {
+  const icon512 = path.join(buildDir, 'icon.png');
+  const allPresent =
+    fs.existsSync(icon512) &&
+    iconSizes.every((s) => fs.existsSync(path.join(iconsDir, `${s}x${s}.png`)));
+  if (allPresent) {
+    console.log('Using committed custom Kinesis logo assets (build/icon.png & build/icons/).');
+    process.exit(0);
+  }
+}
+
 // Pure-Node CRC32 for PNG encoding (zero native dependencies across OS/arch).
 const crcTable = new Uint32Array(256);
 for (let i = 0; i < 256; i++) {

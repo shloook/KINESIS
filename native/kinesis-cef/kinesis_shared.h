@@ -1,8 +1,13 @@
 #ifndef KINESIS_CEF_SHARED_H_
 #define KINESIS_CEF_SHARED_H_
 
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
 #include <memory>
 #include <mutex>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -206,6 +211,94 @@ inline ShieldMatcher ParseShieldMatcher(CefRefPtr<CefDictionaryValue> dict) {
     for (size_t i = 0; i < list->GetSize(); ++i) m.blockSubstrings.push_back(ToLowerASCII(list->GetString(i)));
   }
   return m;
+}
+
+// Pure C++ JSON string encoder with zero CEF dependency (safe before CefInitialize).
+inline std::string JsonEncodeString(const std::string& s) {
+  std::string out;
+  out.reserve(s.size() + 2);
+  out.push_back('"');
+  for (unsigned char c : s) {
+    switch (c) {
+      case '"': out += "\\\""; break;
+      case '\\': out += "\\\\"; break;
+      case '\b': out += "\\b"; break;
+      case '\f': out += "\\f"; break;
+      case '\n': out += "\\n"; break;
+      case '\r': out += "\\r"; break;
+      case '\t': out += "\\t"; break;
+      default:
+        if (c < 0x20) {
+          char buf[8];
+          std::snprintf(buf, sizeof(buf), "\\u%04x", c);
+          out += buf;
+        } else {
+          out.push_back(static_cast<char>(c));
+        }
+        break;
+    }
+  }
+  out.push_back('"');
+  return out;
+}
+
+// Lightweight pre-CefInitialize check for settings.hardwareAcceleration == false.
+inline bool IsHardwareAccelerationDisabled(const std::string& userDataDir) {
+  if (userDataDir.empty()) return false;
+  std::ifstream ifs(userDataDir + "/storage/kinesis-state.json");
+  if (!ifs) return false;
+  std::ostringstream ss;
+  ss << ifs.rdbuf();
+  const std::string json = ss.str();
+  size_t pos = json.find("\"hardwareAcceleration\"");
+  if (pos == std::string::npos) return false;
+  size_t colon = json.find(':', pos);
+  if (colon == std::string::npos) return false;
+  size_t start = json.find_first_not_of(" \t\r\n", colon + 1);
+  if (start == std::string::npos) return false;
+  return json.compare(start, 5, "false") == 0;
+}
+
+// Parses optional space-separated GPU/ANGLE override switches from KINESIS_GPU_FLAGS.
+inline std::vector<std::pair<std::string, std::string>> ParseGpuSwitchesFromEnv() {
+  std::vector<std::pair<std::string, std::string>> out;
+  const char* raw = std::getenv("KINESIS_GPU_FLAGS");
+  if (!raw || !raw[0]) return out;
+  std::istringstream iss(raw);
+  std::string token;
+  while (iss >> token) {
+    while (!token.empty() && token.front() == '-') token.erase(token.begin());
+    if (token.empty()) continue;
+    size_t eq = token.find('=');
+    if (eq == std::string::npos) {
+      out.emplace_back(token, "");
+    } else {
+      out.emplace_back(token.substr(0, eq), token.substr(eq + 1));
+    }
+  }
+  return out;
+}
+
+// Shared WhatsApp desktop full-width geometry (identical across macOS, Windows, and Linux).
+inline constexpr int kWhatsAppHeaderHeight = 34;
+
+struct WhatsAppLayout {
+  int x;
+  int y;
+  int width;
+  int height;
+  int headerHeight;
+};
+
+inline WhatsAppLayout ComputeWhatsAppLayout(int availLeft,
+                                            int availTop,
+                                            int availWidth,
+                                            int availHeight) {
+  const int safeW = (availWidth > 0) ? availWidth : 1;
+  const int safeH = (availHeight > 0) ? availHeight : 1;
+  const int headerH = (safeH > kWhatsAppHeaderHeight) ? kWhatsAppHeaderHeight : (safeH - 1);
+  const int bodyH = (safeH - headerH > 0) ? (safeH - headerH) : 1;
+  return {availLeft, availTop + headerH, safeW, bodyH, headerH};
 }
 
 }  // namespace kinesis

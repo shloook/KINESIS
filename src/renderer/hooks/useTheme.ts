@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { CENTRAL_THEME_PRESETS, toThemeBroadcast } from '@shared/themes';
+import { CENTRAL_THEME_PRESETS, WALLPAPER_THEME_PRESETS, toThemeBroadcast } from '@shared/themes';
+import {
+  resolveThemeWithOverrides,
+  type AppearanceThemeOverrides,
+} from '@shared/appearanceConfig';
 import { computeThemeContrastTokens } from '@shared/contrast';
 import type { PluginManifest, ThemeTokens } from '@shared/types';
 import { kinesisService } from '@renderer/services/kinesisService';
@@ -85,13 +89,13 @@ function applyThemeToDocument(theme: ThemeTokens): void {
   root.style.setProperty('--k-warning-ink', isLight ? '#8C562E' : theme.warning);
   root.style.setProperty('--k-danger-ink', isLight ? '#7C4720' : theme.danger);
 
-  // High-contrast foreground tokens synchronized with active theme mode
-  root.style.setProperty('--fg-primary', isLight ? '#111827' : '#f1f5f9');
-  root.style.setProperty('--fg-secondary', isLight ? '#475569' : '#cbd5e1');
-  root.style.setProperty('--fg-muted', isLight ? '#64748b' : '#94a3b8');
+  // High-contrast foreground tokens synchronized with active theme palette
+  root.style.setProperty('--fg-primary', theme.textPrimary);
+  root.style.setProperty('--fg-secondary', theme.textSecondary);
+  root.style.setProperty('--fg-muted', theme.textMuted);
 
-  // Clean solid scrim tokens (no blur, flat opaque elevation)
-  root.style.setProperty('--k-wallpaper-scrim', isLight ? '#f8fafc' : '#12141a');
+  // Clean solid scrim tokens matched to the active theme surface (no blur, flat opaque elevation)
+  root.style.setProperty('--k-wallpaper-scrim', theme.bgBase);
   root.style.setProperty('--k-modal-backdrop', isLight ? 'rgba(17, 24, 39, 0.28)' : 'rgba(8, 10, 14, 0.72)');
 
   root.style.setProperty('--shadow-soft', 'none');
@@ -107,27 +111,41 @@ function applyThemeToDocument(theme: ThemeTokens): void {
  * cross-fade transitions, persists to localStorage & core settings, and broadcasts
  * into all live browser views.
  */
-export function useTheme(activeThemeId: string | undefined, plugins: PluginManifest[] | undefined) {
+export function useTheme(
+  activeThemeId: string | undefined,
+  plugins: PluginManifest[] | undefined,
+  themeOverrides?: AppearanceThemeOverrides
+) {
   const [localOverrideId, setLocalOverrideId] = useState<string | null>(() => readStoredPresetId());
 
-  const allThemes = useMemo(() => {
+  const selectableThemes = useMemo(() => {
     const customPluginThemes = (plugins ?? [])
       .filter((p) => p.kind === 'theme' && p.theme && !CENTRAL_THEME_PRESETS.some((c) => c.id === p.theme!.id))
       .map((p) => p.theme as ThemeTokens);
     return [...CENTRAL_THEME_PRESETS, ...customPluginThemes];
   }, [plugins]);
 
+  const resolvableThemes = useMemo(
+    () => [...selectableThemes, ...WALLPAPER_THEME_PRESETS],
+    [selectableThemes]
+  );
+
   // Default strictly to Deep Slate + Warm Amber unless explicitly selected under v3.
   const effectiveId =
     localOverrideId ??
     (activeThemeId && !LEGACY_DEFAULT_IDS.has(activeThemeId) ? activeThemeId : 'deep-slate');
 
-  const theme = useMemo(
+  const baseTheme = useMemo(
     () =>
-      allThemes.find((t) => t.id === effectiveId) ??
+      resolvableThemes.find((t) => t.id === effectiveId) ??
       CENTRAL_THEME_PRESETS.find((t) => t.id === 'deep-slate') ??
       CENTRAL_THEME_PRESETS[0],
-    [allThemes, effectiveId]
+    [resolvableThemes, effectiveId]
+  );
+
+  const theme = useMemo(
+    () => resolveThemeWithOverrides(baseTheme, themeOverrides),
+    [baseTheme, themeOverrides]
   );
 
   // Sync external preset updates when explicitly selected (ignore legacy default IDs on first v3 boot)
@@ -149,7 +167,7 @@ export function useTheme(activeThemeId: string | undefined, plugins: PluginManif
 
   const selectThemePreset = useCallback(
     (presetId: string) => {
-      const target = allThemes.find((t) => t.id === presetId);
+      const target = resolvableThemes.find((t) => t.id === presetId);
       if (!target) return;
       setLocalOverrideId(presetId);
       try {
@@ -157,16 +175,17 @@ export function useTheme(activeThemeId: string | undefined, plugins: PluginManif
       } catch {
         // ignore
       }
-      applyThemeToDocument(target);
-      void kinesisService.theme.broadcast(toThemeBroadcast(target));
+      const resolved = resolveThemeWithOverrides(target, themeOverrides);
+      applyThemeToDocument(resolved);
+      void kinesisService.theme.broadcast(toThemeBroadcast(resolved));
       void kinesisService.settings.update({ activeThemeId: presetId });
     },
-    [allThemes]
+    [resolvableThemes, themeOverrides]
   );
 
   return {
     theme,
-    allThemes,
+    allThemes: selectableThemes,
     selectThemePreset,
   };
 }

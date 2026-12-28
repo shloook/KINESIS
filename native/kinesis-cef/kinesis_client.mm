@@ -47,14 +47,15 @@ const char* LogSeverityName(cef_log_severity_t lvl) {
 }  // namespace
 
 KinesisCookieAccessFilter::KinesisCookieAccessFilter(HostBridgeCallbacks* cb,
+                                                     std::shared_ptr<std::atomic<bool>> alive,
                                                      std::string workspaceId)
-    : cb_(cb), workspaceId_(std::move(workspaceId)) {}
+    : cb_(cb), alive_(std::move(alive)), workspaceId_(std::move(workspaceId)) {}
 
 bool KinesisCookieAccessFilter::CanSendCookie(CefRefPtr<CefBrowser> browser,
                                               CefRefPtr<CefFrame> frame,
                                               CefRefPtr<CefRequest> request,
                                               const CefCookie& cookie) {
-  if (!cb_ || !request) return true;
+  if (!cb_ || (alive_ && !alive_->load()) || !request) return true;
   std::string topUrl;
   if (browser && browser->GetMainFrame()) topUrl = browser->GetMainFrame()->GetURL();
   return !cb_->ShouldBlockThirdPartyCookie(workspaceId_, request->GetURL(), topUrl);
@@ -65,23 +66,27 @@ bool KinesisCookieAccessFilter::CanSaveCookie(CefRefPtr<CefBrowser> browser,
                                               CefRefPtr<CefRequest> request,
                                               CefRefPtr<CefResponse> response,
                                               const CefCookie& cookie) {
-  if (!cb_ || !request) return true;
+  if (!cb_ || (alive_ && !alive_->load()) || !request) return true;
   std::string topUrl;
   if (browser && browser->GetMainFrame()) topUrl = browser->GetMainFrame()->GetURL();
   return !cb_->ShouldBlockThirdPartyCookie(workspaceId_, request->GetURL(), topUrl);
 }
 
 KinesisResourceRequestHandler::KinesisResourceRequestHandler(HostBridgeCallbacks* cb,
+                                                             std::shared_ptr<std::atomic<bool>> alive,
                                                              std::string tabId,
                                                              std::string workspaceId)
-    : cb_(cb), tabId_(std::move(tabId)), workspaceId_(std::move(workspaceId)) {}
+    : cb_(cb),
+      alive_(std::move(alive)),
+      tabId_(std::move(tabId)),
+      workspaceId_(std::move(workspaceId)) {}
 
 CefRefPtr<CefCookieAccessFilter> KinesisResourceRequestHandler::GetCookieAccessFilter(
     CefRefPtr<CefBrowser> browser,
     CefRefPtr<CefFrame> frame,
     CefRefPtr<CefRequest> request) {
-  if (!cb_) return nullptr;
-  return new KinesisCookieAccessFilter(cb_, workspaceId_);
+  if (!cb_ || (alive_ && !alive_->load())) return nullptr;
+  return new KinesisCookieAccessFilter(cb_, alive_, workspaceId_);
 }
 
 CefResourceRequestHandler::ReturnValue KinesisResourceRequestHandler::OnBeforeResourceLoad(
@@ -89,7 +94,7 @@ CefResourceRequestHandler::ReturnValue KinesisResourceRequestHandler::OnBeforeRe
     CefRefPtr<CefFrame> frame,
     CefRefPtr<CefRequest> request,
     CefRefPtr<CefCallback> callback) {
-  if (!cb_ || !request) return RV_CONTINUE;
+  if (!cb_ || (alive_ && !alive_->load()) || !request) return RV_CONTINUE;
   const std::string url = request->GetURL();
   std::string topUrl;
   if (browser && browser->GetMainFrame()) {
@@ -146,15 +151,17 @@ CefResourceRequestHandler::ReturnValue KinesisResourceRequestHandler::OnBeforeRe
     const std::string cat = hit.category;
     const std::string rule = hit.rule;
     CefPostTask(TID_UI, base::BindOnce([](HostBridgeCallbacks* c,
+                                          std::shared_ptr<std::atomic<bool>> a,
                                           std::string t,
                                           std::string w,
                                           std::string u,
                                           std::string rt,
                                           std::string ct,
                                           std::string rl) {
+                  if (!c || (a && !a->load())) return;
                   c->OnBlockedRequest(t, w, u, rt, ct, rl);
                 },
-                                       cb, tid, wid, url, rname, cat, rule));
+                                       cb, alive_, tid, wid, url, rname, cat, rule));
     return RV_CANCEL;
   }
   return RV_CONTINUE;
@@ -165,7 +172,7 @@ bool KinesisResourceRequestHandler::OnResourceResponse(
     CefRefPtr<CefFrame> frame,
     CefRefPtr<CefRequest> request,
     CefRefPtr<CefResponse> response) {
-  if (!cb_ || !browser || !request || !response) return false;
+  if (!cb_ || (alive_ && !alive_->load()) || !browser || !request || !response) return false;
   if (request->GetResourceType() != RT_MAIN_FRAME) return false;
   if (frame && !frame->IsMain()) return false;
   const std::string mime = ToLowerASCII(response->GetMimeType().ToString());
@@ -173,25 +180,31 @@ bool KinesisResourceRequestHandler::OnResourceResponse(
     const std::string url = request->GetURL().ToString();
     HostBridgeCallbacks* cb = cb_;
     const std::string tid = tabId_;
-    CefPostTask(TID_UI, base::BindOnce([](HostBridgeCallbacks* c, std::string t, std::string u) {
+    CefPostTask(TID_UI, base::BindOnce([](HostBridgeCallbacks* c,
+                                          std::shared_ptr<std::atomic<bool>> a,
+                                          std::string t,
+                                          std::string u) {
+                  if (!c || (a && !a->load())) return;
                   c->OnPdfResponseDetected(t, u);
                 },
-                                       cb, tid, url));
+                                       cb, alive_, tid, url));
   }
   return false;
 }
 
 KinesisClient::KinesisClient(HostBridgeCallbacks* cb,
+                             std::shared_ptr<std::atomic<bool>> alive,
                              std::string tabId,
                              std::string workspaceId,
                              bool isShell)
     : cb_(cb),
+      alive_(std::move(alive)),
       tabId_(std::move(tabId)),
       workspaceId_(std::move(workspaceId)),
       isShell_(isShell) {}
 
 void KinesisClient::OnAfterCreated(CefRefPtr<CefBrowser> browser) {
-  if (cb_) cb_->OnBrowserCreated(tabId_, isShell_, browser);
+  if (cb_ && (!alive_ || alive_->load())) cb_->OnBrowserCreated(tabId_, isShell_, browser);
 }
 
 bool KinesisClient::DoClose(CefRefPtr<CefBrowser> browser) {
@@ -200,7 +213,7 @@ bool KinesisClient::DoClose(CefRefPtr<CefBrowser> browser) {
 }
 
 void KinesisClient::OnBeforeClose(CefRefPtr<CefBrowser> browser) {
-  if (cb_) cb_->OnBrowserClosed(tabId_, isShell_);
+  if (cb_ && (!alive_ || alive_->load())) cb_->OnBrowserClosed(tabId_, isShell_);
 }
 
 bool KinesisClient::OnBeforePopup(CefRefPtr<CefBrowser> browser,
@@ -216,7 +229,7 @@ bool KinesisClient::OnBeforePopup(CefRefPtr<CefBrowser> browser,
                                   CefBrowserSettings& settings,
                                   CefRefPtr<CefDictionaryValue>& extra_info,
                                   bool* no_javascript_access) {
-  if (cb_ && !target_url.empty()) {
+  if (cb_ && (!alive_ || alive_->load()) && !target_url.empty()) {
     cb_->OnOpenUrlInNewTab(workspaceId_, target_url);
   }
   return true;  // Route popups cleanly into managed Kinesis tabs
@@ -226,14 +239,14 @@ void KinesisClient::OnLoadingStateChange(CefRefPtr<CefBrowser> browser,
                                          bool isLoading,
                                          bool canGoBack,
                                          bool canGoForward) {
-  if (!cb_ || isShell_ || !browser) return;
+  if (!cb_ || (alive_ && !alive_->load()) || isShell_ || !browser) return;
   std::string url;
   if (auto mainFrame = browser->GetMainFrame()) url = mainFrame->GetURL();
   cb_->OnTabLoading(tabId_, isLoading, canGoBack, canGoForward, url);
 }
 
 void KinesisClient::OnTitleChange(CefRefPtr<CefBrowser> browser, const CefString& title) {
-  if (!cb_ || isShell_) return;
+  if (!cb_ || (alive_ && !alive_->load()) || isShell_) return;
   cb_->OnTabTitle(tabId_, title);
 }
 
@@ -242,7 +255,7 @@ bool KinesisClient::OnConsoleMessage(CefRefPtr<CefBrowser> browser,
                                      const CefString& message,
                                      const CefString& source,
                                      int line) {
-  if (!cb_) return false;
+  if (!cb_ || (alive_ && !alive_->load())) return false;
   const std::string msg = message;
   if (isShell_) {
     if (msg.rfind("KINESIS_NATIVE_HOST_E2E_", 0) == 0) {
@@ -259,7 +272,7 @@ bool KinesisClient::OnBeforeDownload(CefRefPtr<CefBrowser> browser,
                                      CefRefPtr<CefDownloadItem> download_item,
                                      const CefString& suggested_name,
                                      CefRefPtr<CefBeforeDownloadCallback> callback) {
-  if (!cb_) return false;
+  if (!cb_ || (alive_ && !alive_->load())) return false;
   std::string name = suggested_name.ToString();
   if (name.empty()) name = "document.pdf";
   const std::string mime = ToLowerASCII(download_item->GetMimeType().ToString());
@@ -277,7 +290,7 @@ bool KinesisClient::OnBeforeDownload(CefRefPtr<CefBrowser> browser,
 void KinesisClient::OnDownloadUpdated(CefRefPtr<CefBrowser> browser,
                                       CefRefPtr<CefDownloadItem> download_item,
                                       CefRefPtr<CefDownloadItemCallback> callback) {
-  if (!cb_ || !download_item) return;
+  if (!cb_ || (alive_ && !alive_->load()) || !download_item) return;
   const std::string fullPath = download_item->GetFullPath().ToString();
   const std::string suggested = download_item->GetSuggestedFileName().ToString();
   const std::string url = download_item->GetURL().ToString();
@@ -315,7 +328,7 @@ bool KinesisClient::OnRequestMediaAccessPermission(
     const CefString& requesting_origin,
     uint32_t requested_permissions,
     CefRefPtr<CefMediaAccessCallback> callback) {
-  if (!cb_) return false;
+  if (!cb_ || (alive_ && !alive_->load())) return false;
   return cb_->RequestMediaPermission(
       tabId_, isShell_, requesting_origin.ToString(), requested_permissions, callback);
 }
@@ -326,7 +339,7 @@ bool KinesisClient::OnShowPermissionPrompt(
     const CefString& requesting_origin,
     uint32_t requested_permissions,
     CefRefPtr<CefPermissionPromptCallback> callback) {
-  if (!cb_) return false;
+  if (!cb_ || (alive_ && !alive_->load())) return false;
   return cb_->ShowPermissionPrompt(
       tabId_, isShell_, requesting_origin.ToString(), requested_permissions, callback);
 }
@@ -336,7 +349,7 @@ bool KinesisClient::OnOpenURLFromTab(CefRefPtr<CefBrowser> browser,
                                      const CefString& target_url,
                                      CefRequestHandler::WindowOpenDisposition target_disposition,
                                      bool user_gesture) {
-  if (cb_ && !isShell_ && !target_url.empty()) {
+  if (cb_ && (!alive_ || alive_->load()) && !isShell_ && !target_url.empty()) {
     if (target_disposition == CEF_WOD_NEW_FOREGROUND_TAB ||
         target_disposition == CEF_WOD_NEW_BACKGROUND_TAB ||
         target_disposition == CEF_WOD_NEW_POPUP ||
@@ -356,15 +369,15 @@ CefRefPtr<CefResourceRequestHandler> KinesisClient::GetResourceRequestHandler(
     bool is_download,
     const CefString& request_initiator,
     bool& disable_default_handling) {
-  if (isShell_ || is_download) return nullptr;
-  return new KinesisResourceRequestHandler(cb_, tabId_, workspaceId_);
+  if (isShell_ || is_download || !cb_ || (alive_ && !alive_->load())) return nullptr;
+  return new KinesisResourceRequestHandler(cb_, alive_, tabId_, workspaceId_);
 }
 
 bool KinesisClient::OnProcessMessageReceived(CefRefPtr<CefBrowser> browser,
                                              CefRefPtr<CefFrame> frame,
                                              CefProcessId source_process,
                                              CefRefPtr<CefProcessMessage> message) {
-  if (!cb_) return false;
+  if (!cb_ || (alive_ && !alive_->load())) return false;
   const std::string name = message->GetName();
   auto args = message->GetArgumentList();
   if (name == "kinesis:shellRpc" && args->GetSize() >= 1) {

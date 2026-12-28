@@ -74,6 +74,8 @@ export const INTERNAL_ALIAS_MAP: Record<string, InternalRoute> = {
   bookmarks: 'bookmarks',
   bookmark: 'bookmarks',
   history: 'history',
+  downloads: 'downloads',
+  download: 'downloads',
   plugins: 'plugins',
   plugin: 'plugins',
   extensions: 'plugins',

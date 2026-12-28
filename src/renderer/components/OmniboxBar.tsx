@@ -63,7 +63,7 @@ interface OmniboxBarProps {
   onStop: () => void;
   onHome: () => void;
   onToggleBookmark: () => void;
-  onToggleShieldPopover: () => void;
+  onToggleShieldPopover: (anchorEl: HTMLElement) => void;
   onToggleDownloadsPopover: () => void;
   onOpenRoute: (url: string) => void;
   onPrint: () => void;
@@ -534,7 +534,7 @@ export const OmniboxBar: React.FC<OmniboxBarProps> = ({
       <div className="flex shrink-0 items-center gap-0.5">
         <button
           type="button"
-          onClick={onToggleShieldPopover}
+          onClick={(e) => onToggleShieldPopover(e.currentTarget)}
           title={shield.enabled ? 'Kinesis Privacy Shield (Protected)' : 'Kinesis Privacy Shield (Paused)'}
           className="flex h-[1.75rem] items-center gap-1 rounded-full border px-2.5 text-[0.65625rem] font-semibold transition-colors"
           style={{
@@ -689,6 +689,21 @@ export const OmniboxBar: React.FC<OmniboxBarProps> = ({
                   <span>History</span>
                 </span>
                 <span className="font-mono text-[0.625rem]" style={{ color: 'var(--text-muted)' }}>⌘H</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenRoute(INTERNAL_ROUTES.downloads.url);
+                }}
+                className="provider-item text-[0.75rem]"
+              >
+                <span className="flex items-center gap-2">
+                  <NavBrandIcon kind="downloads" className="h-3.5 w-3.5" />
+                  <span>Downloads</span>
+                </span>
+                <span className="font-mono text-[0.625rem]" style={{ color: 'var(--text-muted)' }}>{downloadsCount > 0 ? downloadsCount : ''}</span>
               </button>
               <button
                 type="button"

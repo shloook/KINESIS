@@ -7,8 +7,10 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <csignal>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <sstream>
@@ -58,18 +60,6 @@ static double GetNumber(CefRefPtr<CefDictionaryValue> dict, const char* key, dou
   return fallback;
 }
 
-static std::string JsonEncodeString(const std::string& s) {
-  auto list = CefListValue::Create();
-  list->SetString(0, s);
-  auto val = CefValue::Create();
-  val->SetList(list);
-  std::string arr = CefWriteJSON(val, JSON_WRITER_DEFAULT);
-  if (arr.size() >= 2 && arr.front() == '[' && arr.back() == ']') {
-    return arr.substr(1, arr.size() - 2);
-  }
-  return "\"\"";
-}
-
 class KinesisPdfCallback : public CefPdfPrintCallback {
  public:
   explicit KinesisPdfCallback(bool openAfter) : openAfter_(openAfter) {}
@@ -96,6 +86,7 @@ struct LayoutInsets {
 
 class KinesisHostController : public HostBridgeCallbacks {
  public:
+  std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>>(true);
   NSWindow* window = nil;
   NSView* contentView = nil;
   CefRefPtr<CefBrowser> shellBrowser;
@@ -118,8 +109,6 @@ class KinesisHostController : public HostBridgeCallbacks {
   bool activeTabIsInternal = true;
   bool overlayActive = false;
   bool whatsAppOpen = false;
-  bool whatsAppExpanded = false;
-  double whatsAppWidth = 356;
   LayoutInsets insets;
 
   std::string fpScript;
@@ -205,10 +194,12 @@ class KinesisHostController : public HostBridgeCallbacks {
     daemon.standardError = errPipe;
     daemonStdin = inPipe.fileHandleForWriting;
 
+    std::shared_ptr<std::atomic<bool>> aliveFlag = alive;
     outPipe.fileHandleForReading.readabilityHandler = ^(NSFileHandle* fh) {
       NSData* chunk = [fh availableData];
       if (chunk.length == 0) return;
       dispatch_async(dispatch_get_main_queue(), ^{
+        if (!aliveFlag->load()) return;
         this->ConsumeDaemonChunk(chunk);
       });
     };
@@ -336,15 +327,22 @@ class KinesisHostController : public HostBridgeCallbacks {
         sv.frame = bounds;
       }
     }
+    const int availLeft = std::max(0, static_cast<int>(insets.left));
+    const int availTop = std::max(0, static_cast<int>(insets.top));
+    const int availRight = std::max(0, static_cast<int>(insets.right));
+    const int availBottom = std::max(0, static_cast<int>(insets.bottom));
+    const int availW = std::max(1, static_cast<int>(bounds.size.width) - availLeft - availRight);
+    const int availH = std::max(1, static_cast<int>(bounds.size.height) - availTop - availBottom);
+    const WhatsAppLayout wa = ComputeWhatsAppLayout(availLeft, availTop, availW, availH);
+
     for (auto& kv : tabBrowsers) {
       NSView* v = (__bridge NSView*)kv.second->GetHost()->GetWindowHandle();
       if (!v) continue;
-      bool show = (kv.first == activeTabId) && !activeTabIsInternal && !overlayActive;
+      bool show = (kv.first == activeTabId) && !activeTabIsInternal && !overlayActive && !whatsAppOpen;
       v.autoresizingMask = NSViewNotSizable;
       v.hidden = !show;
       if (show) {
-        NSRect tabFrame = ComputeTabFrameForSuperview(v.superview);
-        v.frame = tabFrame;
+        v.frame = ComputeTabFrameForSuperview(v.superview);
         [v setNeedsLayout:YES];
         kv.second->GetHost()->WasResized();
       }
@@ -352,12 +350,16 @@ class KinesisHostController : public HostBridgeCallbacks {
     if (whatsAppBrowser) {
       NSView* wv = (__bridge NSView*)whatsAppBrowser->GetHost()->GetWindowHandle();
       if (wv) {
+        NSView* ref = wv.superview ? wv.superview : contentView;
+        NSRect refBounds = ref ? ref.bounds : bounds;
+        const bool showWa = whatsAppOpen && !overlayActive;
         wv.autoresizingMask = NSViewNotSizable;
-        wv.hidden = !whatsAppOpen || overlayActive;
-        if (whatsAppOpen) {
-          NSRect tabFrame = ComputeTabFrameForSuperview(wv.superview);
-          CGFloat w = whatsAppExpanded ? std::max<CGFloat>(360, bounds.size.width - insets.left) : whatsAppWidth;
-          wv.frame = NSMakeRect(tabFrame.origin.x, tabFrame.origin.y, w, tabFrame.size.height);
+        wv.hidden = !showWa;
+        if (showWa) {
+          const CGFloat y = (ref && ref.isFlipped)
+                                ? wa.y
+                                : (refBounds.size.height - wa.y - wa.height);
+          wv.frame = NSMakeRect(wa.x, y, wa.width, wa.height);
           [wv setNeedsLayout:YES];
           whatsAppBrowser->GetHost()->WasResized();
         }
@@ -380,7 +382,7 @@ class KinesisHostController : public HostBridgeCallbacks {
     extra->SetString("bridgeJs", bridgeJs);
 
     std::string shellUrl = "http://127.0.0.1:" + std::to_string(port) + "/index.html";
-    CefRefPtr<KinesisClient> client(new KinesisClient(this, "__shell__", "personal", true));
+    CefRefPtr<KinesisClient> client(new KinesisClient(this, alive, "__shell__", "personal", true));
     CefBrowserHost::CreateBrowser(info, client, shellUrl, bsettings, extra, nullptr);
   }
 
@@ -421,7 +423,7 @@ class KinesisHostController : public HostBridgeCallbacks {
     extra->SetString("ttScript", ttScript);
 
     auto ctx = GetOrCreateWorkspaceContext(wsId);
-    CefRefPtr<KinesisClient> client(new KinesisClient(this, tabId, wsId, false));
+    CefRefPtr<KinesisClient> client(new KinesisClient(this, alive, tabId, wsId, false));
     tabWorkspaces[tabId] = wsId;
     pendingTabIds.insert(tabId);
     CefBrowserHost::CreateBrowser(info, client, initialUrl, bsettings, extra, ctx);
@@ -434,13 +436,16 @@ class KinesisHostController : public HostBridgeCallbacks {
     NSRect bounds = contentView ? contentView.bounds : NSZeroRect;
     int top = std::max(0, static_cast<int>(insets.top));
     int left = std::max(0, static_cast<int>(insets.left));
+    int right = std::max(0, static_cast<int>(insets.right));
     int bottom = std::max(0, static_cast<int>(insets.bottom));
-    int h = std::max(1, static_cast<int>(bounds.size.height) - top - bottom);
+    int availW = std::max(1, static_cast<int>(bounds.size.width) - left - right);
+    int availH = std::max(1, static_cast<int>(bounds.size.height) - top - bottom);
+    WhatsAppLayout wa = ComputeWhatsAppLayout(left, top, availW, availH);
 
     CefWindowInfo info;
     info.runtime_style = CEF_RUNTIME_STYLE_ALLOY;
     info.SetAsChild((__bridge CefWindowHandle)contentView,
-                    CefRect(left, top, static_cast<int>(whatsAppWidth), h));
+                    CefRect(wa.x, wa.y, wa.width, wa.height));
     info.hidden = !whatsAppOpen;
 
     CefBrowserSettings bsettings;
@@ -451,7 +456,7 @@ class KinesisHostController : public HostBridgeCallbacks {
     extra->SetString("ttScript", "");
 
     auto ctx = GetOrCreateWorkspaceContext("whatsapp");
-    CefRefPtr<KinesisClient> client(new KinesisClient(this, "__whatsapp__", "whatsapp", false));
+    CefRefPtr<KinesisClient> client(new KinesisClient(this, alive, "__whatsapp__", "whatsapp", false));
     CefBrowserHost::CreateBrowser(info, client, "https://web.whatsapp.com", bsettings, extra, ctx);
   }
 
@@ -660,8 +665,6 @@ class KinesisHostController : public HostBridgeCallbacks {
       else if (act == "close") [window performClose:nil];
     } else if (cmd == "shell.setWhatsApp" && payload) {
       whatsAppOpen = payload->GetBool("open");
-      whatsAppExpanded = payload->GetBool("expanded");
-      if (payload->HasKey("panelWidth")) whatsAppWidth = GetNumber(payload, "panelWidth", 356);
       if (whatsAppOpen) EnsureWhatsAppBrowser();
       SyncTabVisibilityAndLayout();
     } else if (cmd == "shell.reloadWhatsApp") {
@@ -1433,8 +1436,10 @@ class KinesisHostController : public HostBridgeCallbacks {
         "    console.log('KINESIS_NATIVE_HOST_E2E_ERR ' + String(e));"
         "  }"
         "})();";
+    std::shared_ptr<std::atomic<bool>> aliveFlag = alive;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(1.5 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
+                     if (!aliveFlag->load()) return;
                      if (this->shellBrowser && this->shellBrowser->GetMainFrame()) {
                        this->shellBrowser->GetMainFrame()->ExecuteJavaScript(
                            smokeJS, this->shellBrowser->GetMainFrame()->GetURL(), 1);
@@ -1443,9 +1448,61 @@ class KinesisHostController : public HostBridgeCallbacks {
   }
 
   void Shutdown() {
+    if (!alive->exchange(false)) return;
     TeardownLiveSpeechSession();
-    if (daemon && daemon.running) [daemon terminate];
+    // Detach readability handlers and send EOF before terminate so the daemon flushes cleanly.
+    if (daemon) {
+      if (auto outPipe = (NSPipe*)daemon.standardOutput) {
+        if ([outPipe isKindOfClass:[NSPipe class]]) {
+          outPipe.fileHandleForReading.readabilityHandler = nil;
+        }
+      }
+      if (auto errPipe = (NSPipe*)daemon.standardError) {
+        if ([errPipe isKindOfClass:[NSPipe class]]) {
+          errPipe.fileHandleForReading.readabilityHandler = nil;
+        }
+      }
+    }
+    if (daemonStdin) {
+      @try {
+        [daemonStdin closeFile];
+      } @catch (NSException*) {
+      }
+      daemonStdin = nil;
+    }
+    if (daemon && daemon.running) {
+      [daemon terminate];
+      const double deadline = MonotonicNowSec() + 1.5;
+      while (daemon.running && MonotonicNowSec() < deadline) {
+        usleep(20000);
+      }
+    }
+    daemon = nil;
+    stdoutBuf = nil;
+
+    // Close and release all browser/context references before inner autorelease pool drains & CefShutdown runs.
+    activeDownloads.clear();
+    for (auto& kv : tabBrowsers) {
+      if (kv.second && kv.second->GetHost()) kv.second->GetHost()->CloseBrowser(true);
+    }
+    tabBrowsers.clear();
+    if (whatsAppBrowser && whatsAppBrowser->GetHost()) {
+      whatsAppBrowser->GetHost()->CloseBrowser(true);
+    }
+    whatsAppBrowser = nil;
+    if (shellBrowser && shellBrowser->GetHost()) {
+      shellBrowser->GetHost()->CloseBrowser(true);
+    }
+    shellBrowser = nil;
+    workspaceContexts.clear();
+    pendingTabIds.clear();
+    pendingTabUrls.clear();
+    lastPdfDownloadUrl.clear();
+    closedWhilePending.clear();
+    tabWorkspaces.clear();
     if (staticServer) staticServer->Stop();
+    contentView = nil;
+    window = nil;
   }
 
   // HostBridgeCallbacks
@@ -1847,20 +1904,31 @@ class KinesisHostController : public HostBridgeCallbacks {
 
 class KinesisMainApp : public CefApp, public CefBrowserProcessHandler {
  public:
+  explicit KinesisMainApp(std::string userDataDir = "") : userDataDir_(std::move(userDataDir)) {}
   CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override { return this; }
   void OnBeforeCommandLineProcessing(const CefString& process_type,
                                      CefRefPtr<CefCommandLine> command_line) override {
-    if (process_type.empty()) {
-      const char* envSmoke = getenv("KINESIS_SMOKE_TEST");
-      const char* envMockKc = getenv("KINESIS_MOCK_KEYCHAIN");
-      if ((envSmoke && std::string(envSmoke) == "1") ||
-          (envMockKc && std::string(envMockKc) == "1")) {
-        command_line->AppendSwitch("use-mock-keychain");
-      }
+    if (!process_type.empty() || !command_line) return;
+#if defined(__APPLE__)
+    const char* envSmoke = getenv("KINESIS_SMOKE_TEST");
+    const char* envMockKc = getenv("KINESIS_MOCK_KEYCHAIN");
+    if ((envSmoke && std::string(envSmoke) == "1") ||
+        (envMockKc && std::string(envMockKc) == "1")) {
+      command_line->AppendSwitch("use-mock-keychain");
+    }
+#endif
+    if (IsHardwareAccelerationDisabled(userDataDir_)) {
+      command_line->AppendSwitch("disable-gpu");
+      command_line->AppendSwitch("disable-gpu-compositing");
+    }
+    for (const auto& sw : ParseGpuSwitchesFromEnv()) {
+      if (sw.second.empty()) command_line->AppendSwitch(sw.first);
+      else command_line->AppendSwitchWithValue(sw.first, sw.second);
     }
   }
 
  private:
+  std::string userDataDir_;
   IMPLEMENT_REFCOUNTING(KinesisMainApp);
 };
 
@@ -1942,47 +2010,38 @@ static void BuildMenuBar(KinesisMenuTarget* target) {
 }
 
 int main(int argc, char* argv[]) {
+  std::signal(SIGPIPE, SIG_IGN);
   CefScopedLibraryLoader library_loader;
   if (!library_loader.LoadInMain()) {
     fprintf(stderr, "Failed to load Chromium Embedded Framework.\n");
     return 1;
   }
 
+  bool initializedCef = false;
   @autoreleasepool {
     [KinesisApplication sharedApplication];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
 
+    const std::string userDataDir = kinesis::platform::GetDefaultUserDataDir();
     CefMainArgs main_args(argc, argv);
-    CefRefPtr<kinesis::KinesisMainApp> app(new kinesis::KinesisMainApp());
+    CefRefPtr<kinesis::KinesisMainApp> app(new kinesis::KinesisMainApp(userDataDir));
 
-    kinesis::KinesisHostController ctrl;
-    ctrl.resourcesDir = kinesis::platform::GetResourcesDir();
-    ctrl.userDataDir = kinesis::platform::GetDefaultUserDataDir();
-    const char* envSmoke = getenv("KINESIS_SMOKE_TEST");
-    ctrl.smokeMode = (envSmoke && std::string(envSmoke) == "1");
     const char* envSpeechProbe = getenv("KINESIS_SPEECH_PROBE_WAV");
     if (envSpeechProbe && envSpeechProbe[0]) {
+      kinesis::KinesisHostController ctrl;
+      ctrl.resourcesDir = kinesis::platform::GetResourcesDir();
+      ctrl.userDataDir = userDataDir;
       ctrl.smokeMode = false;
       std::string probeWav = envSpeechProbe;
       kinesis::KinesisHostController* ctrlPtr = &ctrl;
+      std::shared_ptr<std::atomic<bool>> aliveFlag = ctrl.alive;
       dispatch_async(dispatch_get_main_queue(), ^{
+        if (!aliveFlag->load()) return;
         ctrlPtr->TranscribeSpeechInProcess("probe", probeWav, "en-US", true);
       });
       [[NSRunLoop mainRunLoop] run];
+      ctrl.Shutdown();
       return 0;
-    }
-
-    std::string mediaDir = ctrl.userDataDir + "/wallpapers";
-    std::string cefRootCache = ctrl.userDataDir + "/cef-root";
-    kinesis::platform::EnsureDirectoryExists(mediaDir);
-    kinesis::platform::EnsureDirectoryExists(cefRootCache);
-
-    // Load CEF JS IPC bridge
-    std::ifstream bridgeFile(ctrl.resourcesDir + "/dist-host/cef-bridge.js");
-    if (bridgeFile) {
-      std::ostringstream ss;
-      ss << bridgeFile.rdbuf();
-      ctrl.bridgeJs = ss.str();
     }
 
     CefSettings settings;
@@ -1991,6 +2050,8 @@ int main(int argc, char* argv[]) {
     settings.multi_threaded_message_loop = false;
     settings.external_message_pump = false;
     settings.log_severity = LOGSEVERITY_WARNING;
+    std::string cefRootCache = userDataDir + "/cef-root";
+    kinesis::platform::EnsureDirectoryExists(cefRootCache);
     CefString(&settings.root_cache_path) = cefRootCache;
     CefString(&settings.accept_language_list) = "en-US,en";
     CefString(&settings.user_agent) = kinesis::platform::GetDefaultUserAgent();
@@ -1999,53 +2060,84 @@ int main(int argc, char* argv[]) {
       fprintf(stderr, "CefInitialize failed.\n");
       return 1;
     }
+    initializedCef = true;
 
-    ctrl.staticServer = std::make_unique<kinesis::LoopbackStaticServer>(
-        ctrl.resourcesDir + "/dist", mediaDir, ctrl.smokeMode);
-    ctrl.port = ctrl.staticServer->Start();
-    if (ctrl.port == 0) {
-      fprintf(stderr, "Failed to start loopback static server.\n");
-      CefShutdown();
-      return 1;
+    // Inner autorelease pool drains all AppKit/CEF Obj-C wrappers strictly BEFORE CefShutdown().
+    @autoreleasepool {
+      kinesis::KinesisHostController ctrl;
+      ctrl.resourcesDir = kinesis::platform::GetResourcesDir();
+      ctrl.userDataDir = userDataDir;
+      const char* envSmoke = getenv("KINESIS_SMOKE_TEST");
+      ctrl.smokeMode = (envSmoke && std::string(envSmoke) == "1");
+
+      std::string mediaDir = ctrl.userDataDir + "/wallpapers";
+      kinesis::platform::EnsureDirectoryExists(mediaDir);
+
+      std::ifstream bridgeFile(ctrl.resourcesDir + "/dist-host/cef-bridge.js");
+      if (bridgeFile) {
+        std::ostringstream ss;
+        ss << bridgeFile.rdbuf();
+        ctrl.bridgeJs = ss.str();
+      }
+
+      ctrl.staticServer = std::make_unique<kinesis::LoopbackStaticServer>(
+          ctrl.resourcesDir + "/dist", mediaDir, ctrl.smokeMode);
+      ctrl.port = ctrl.staticServer->Start();
+      if (ctrl.port == 0) {
+        fprintf(stderr, "Failed to start loopback static server.\n");
+        ctrl.Shutdown();
+        return 1;
+      }
+
+      NSString* iconPath = [NSString stringWithUTF8String:(ctrl.resourcesDir + "/icon.png").c_str()];
+      NSImage* iconImg = [[NSImage alloc] initWithContentsOfFile:iconPath];
+      if (iconImg) NSApp.applicationIconImage = iconImg;
+
+      NSRect frame = NSMakeRect(0, 0, 1360, 860);
+      NSWindow* win = [[NSWindow alloc]
+          initWithContentRect:frame
+                    styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                               NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable |
+                               NSWindowStyleMaskFullSizeContentView)
+                      backing:NSBackingStoreBuffered
+                        defer:NO];
+      win.title = @"Kinesis";
+      win.titleVisibility = NSWindowTitleHidden;
+      win.titlebarAppearsTransparent = YES;
+      win.opaque = YES;
+      win.backgroundColor = [NSColor colorWithSRGBRed:0x12 / 255.0 green:0x14 / 255.0 blue:0x1a / 255.0 alpha:1.0];
+      win.minSize = NSMakeSize(900, 620);
+      [win center];
+
+      KinesisWindowDelegate* winDel = [[KinesisWindowDelegate alloc] initWithController:&ctrl];
+      win.delegate = winDel;
+      KinesisMenuTarget* menuTarget = [[KinesisMenuTarget alloc] initWithController:&ctrl];
+      BuildMenuBar(menuTarget);
+
+      ctrl.window = win;
+      ctrl.contentView = win.contentView;
+      ctrl.StartDaemon();
+      ctrl.CreateShellBrowser();
+
+      [win makeKeyAndOrderFront:nil];
+      [NSApp activateIgnoringOtherApps:YES];
+
+      CefRunMessageLoop();
+
+      ctrl.Shutdown();
+      win.delegate = nil;
+      NSApp.mainMenu = nil;
+      [win orderOut:nil];
+      [win close];
+      menuTarget = nil;
+      winDel = nil;
+      win = nil;
+      iconImg = nil;
     }
 
-    NSString* iconPath = [NSString stringWithUTF8String:(ctrl.resourcesDir + "/icon.png").c_str()];
-    NSImage* iconImg = [[NSImage alloc] initWithContentsOfFile:iconPath];
-    if (iconImg) NSApp.applicationIconImage = iconImg;
-
-    NSRect frame = NSMakeRect(0, 0, 1360, 860);
-    NSWindow* win = [[NSWindow alloc]
-        initWithContentRect:frame
-                  styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
-                             NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable |
-                             NSWindowStyleMaskFullSizeContentView)
-                    backing:NSBackingStoreBuffered
-                      defer:NO];
-    win.title = @"Kinesis";
-    win.titleVisibility = NSWindowTitleHidden;
-    win.titlebarAppearsTransparent = YES;
-    win.opaque = YES;
-    win.backgroundColor = [NSColor colorWithSRGBRed:0x12 / 255.0 green:0x14 / 255.0 blue:0x1a / 255.0 alpha:1.0];
-    win.minSize = NSMakeSize(900, 620);
-    [win center];
-
-    KinesisWindowDelegate* winDel = [[KinesisWindowDelegate alloc] initWithController:&ctrl];
-    win.delegate = winDel;
-    KinesisMenuTarget* menuTarget = [[KinesisMenuTarget alloc] initWithController:&ctrl];
-    BuildMenuBar(menuTarget);
-
-    ctrl.window = win;
-    ctrl.contentView = win.contentView;
-    ctrl.StartDaemon();
-    ctrl.CreateShellBrowser();
-
-    [win makeKeyAndOrderFront:nil];
-    [NSApp activateIgnoringOtherApps:YES];
-
-    CefRunMessageLoop();
-
-    ctrl.Shutdown();
-    CefShutdown();
+    if (initializedCef) {
+      CefShutdown();
+    }
   }
   return 0;
 }

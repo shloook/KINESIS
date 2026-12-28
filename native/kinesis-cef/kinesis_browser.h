@@ -1,7 +1,9 @@
 #ifndef KINESIS_CEF_BROWSER_H_
 #define KINESIS_CEF_BROWSER_H_
 
+#include <atomic>
 #include <functional>
+#include <memory>
 #include <string>
 
 #include "include/cef_client.h"
@@ -78,7 +80,9 @@ class HostBridgeCallbacks {
 
 class KinesisCookieAccessFilter : public CefCookieAccessFilter {
  public:
-  KinesisCookieAccessFilter(HostBridgeCallbacks* cb, std::string workspaceId);
+  KinesisCookieAccessFilter(HostBridgeCallbacks* cb,
+                            std::shared_ptr<std::atomic<bool>> alive,
+                            std::string workspaceId);
 
   bool CanSendCookie(CefRefPtr<CefBrowser> browser,
                      CefRefPtr<CefFrame> frame,
@@ -92,6 +96,7 @@ class KinesisCookieAccessFilter : public CefCookieAccessFilter {
 
  private:
   HostBridgeCallbacks* cb_;
+  std::shared_ptr<std::atomic<bool>> alive_;
   std::string workspaceId_;
   IMPLEMENT_REFCOUNTING(KinesisCookieAccessFilter);
 };
@@ -99,6 +104,7 @@ class KinesisCookieAccessFilter : public CefCookieAccessFilter {
 class KinesisResourceRequestHandler : public CefResourceRequestHandler {
  public:
   KinesisResourceRequestHandler(HostBridgeCallbacks* cb,
+                                std::shared_ptr<std::atomic<bool>> alive,
                                 std::string tabId,
                                 std::string workspaceId);
 
@@ -117,6 +123,7 @@ class KinesisResourceRequestHandler : public CefResourceRequestHandler {
 
  private:
   HostBridgeCallbacks* cb_;
+  std::shared_ptr<std::atomic<bool>> alive_;
   std::string tabId_;
   std::string workspaceId_;
   IMPLEMENT_REFCOUNTING(KinesisResourceRequestHandler);
@@ -131,6 +138,7 @@ class KinesisClient : public CefClient,
                       public CefRequestHandler {
  public:
   KinesisClient(HostBridgeCallbacks* cb,
+                std::shared_ptr<std::atomic<bool>> alive,
                 std::string tabId,
                 std::string workspaceId,
                 bool isShell);
@@ -224,6 +232,7 @@ class KinesisClient : public CefClient,
 
  private:
   HostBridgeCallbacks* cb_;
+  std::shared_ptr<std::atomic<bool>> alive_;
   std::string tabId_;
   std::string workspaceId_;
   bool isShell_;

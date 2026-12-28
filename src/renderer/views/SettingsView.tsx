@@ -4,11 +4,13 @@ import {
   Cpu,
   HardDrive,
   Image as ImageIcon,
+  Moon,
   Palette,
   Pencil,
   Plus,
   Search,
   Settings,
+  Sun,
   Trash2,
   X,
 } from 'lucide-react';
@@ -54,6 +56,7 @@ interface SettingsViewProps {
   wallpaperImageSrc?: string;
   hasWallpaper: boolean;
   onUpdateWallpaper: (patch: Partial<WallpaperSettings>) => void;
+  onSelectWallpaperPreset: (presetId: string) => void;
   onPickNativeWallpaper: () => Promise<{ ok: boolean; cancelled?: boolean; error?: string }>;
   onUploadWallpaperFile: (file: File) => Promise<{ ok: boolean; error?: string }>;
   onClearWallpaperImage: () => void;
@@ -82,6 +85,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   wallpaperImageSrc,
   hasWallpaper,
   onUpdateWallpaper,
+  onSelectWallpaperPreset,
   onPickNativeWallpaper,
   onUploadWallpaperFile,
   onClearWallpaperImage,
@@ -542,8 +546,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
                     {active && <Check className="h-3.5 w-3.5" style={{ color: preset.accent }} />}
                   </div>
-                  <div className="truncate px-2.5 py-2 text-[0.6875rem] font-semibold" style={{ color: 'var(--text-primary)' }}>
-                    {preset.name}
+                  <div className="flex items-center justify-between gap-1.5 px-2.5 py-2">
+                    <span className="truncate text-[0.6875rem] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                      {preset.name}
+                    </span>
+                    <span
+                      className="shrink-0"
+                      style={{ color: 'var(--text-muted)' }}
+                      aria-label={preset.mode === 'light' ? 'Light theme' : 'Dark theme'}
+                      title={preset.mode === 'light' ? 'Light theme' : 'Dark theme'}
+                    >
+                      {preset.mode === 'light' ? (
+                        <Sun className="h-3 w-3" aria-hidden="true" />
+                      ) : (
+                        <Moon className="h-3 w-3" aria-hidden="true" />
+                      )}
+                    </span>
                   </div>
                 </button>
               );
@@ -648,18 +666,35 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 }
               />
             )}
-            {hasWallpaper && wallpaper.mode === 'gradient' && (
-              <div
-                className="absolute inset-0"
-                style={{
-                  backgroundImage: (WALLPAPER_PRESETS.find((p) => p.id === wallpaper.presetId) ?? WALLPAPER_PRESETS[0]).css,
-                  backgroundSize: 'cover',
-                  backgroundPosition: 'center',
-                  filter: wallpaper.blurPx > 0 ? `blur(${wallpaper.blurPx}px)` : 'none',
-                  transform: wallpaper.blurPx > 0 ? 'scale(1.06)' : 'none',
-                }}
-              />
-            )}
+            {hasWallpaper && wallpaper.mode === 'gradient' && (() => {
+              const activePreset =
+                WALLPAPER_PRESETS.find((p) => p.id === wallpaper.presetId) ?? WALLPAPER_PRESETS[0];
+              if (activePreset.imageUrl) {
+                return (
+                  <img
+                    src={activePreset.imageUrl}
+                    alt={activePreset.name}
+                    className="absolute inset-0 h-full w-full object-cover"
+                    style={{
+                      filter: wallpaper.blurPx > 0 ? `blur(${wallpaper.blurPx}px)` : 'none',
+                      transform: wallpaper.blurPx > 0 ? 'scale(1.06)' : 'none',
+                    }}
+                  />
+                );
+              }
+              return (
+                <div
+                  className="absolute inset-0"
+                  style={{
+                    backgroundImage: activePreset.css,
+                    backgroundSize: 'cover',
+                    backgroundPosition: 'center',
+                    filter: wallpaper.blurPx > 0 ? `blur(${wallpaper.blurPx}px)` : 'none',
+                    transform: wallpaper.blurPx > 0 ? 'scale(1.06)' : 'none',
+                  }}
+                />
+              );
+            })()}
             {hasWallpaper && wallpaper.dimOpacity > 0 && (
               <div
                 className="absolute inset-0"
@@ -692,8 +727,91 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           )}
 
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between text-[0.65625rem]">
+              <span className="font-semibold tracking-wider uppercase" style={{ color: 'var(--text-secondary)' }}>
+                Theme-Adaptive Wallpapers
+              </span>
+              <span style={{ color: 'var(--text-muted)' }}>
+                Auto-matches surface tint, accent &amp; theme mode
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+              {WALLPAPER_PRESETS.filter((p) => Boolean(p.imageUrl)).map((preset) => {
+                const active =
+                  wallpaper.enabled &&
+                  wallpaper.mode === 'gradient' &&
+                  wallpaper.presetId === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onSelectWallpaperPreset(preset.id)}
+                    onPointerMove={glow.onPointerMove}
+                    className="k-glow-surface isolate overflow-hidden rounded-[var(--radius-card)] border text-left transition-all duration-[200ms] ease-[var(--ease-kinesis)] hover:-translate-y-px hover:border-[var(--border-strong)] focus-visible:border-[var(--ws-accent)] focus-visible:shadow-[0_0_0_0.125rem_var(--ws-accent-soft)] focus-visible:outline-none active:scale-[0.98]"
+                    style={{
+                      borderColor: active ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                      backgroundColor: 'var(--bg-elevated)',
+                    }}
+                  >
+                    <div className="relative h-16 w-full overflow-hidden">
+                      <img
+                        src={preset.imageUrl}
+                        alt={preset.description ?? preset.name}
+                        className="h-full w-full object-cover"
+                        loading="lazy"
+                      />
+                      {preset.mode && (
+                        <span
+                          className="absolute top-1.5 right-1.5 flex h-5 w-5 items-center justify-center rounded-full"
+                          aria-label={preset.mode === 'light' ? 'Light theme' : 'Dark theme'}
+                          title={preset.mode === 'light' ? 'Light theme' : 'Dark theme'}
+                          style={{
+                            backgroundColor: preset.mode === 'light' ? '#F4F0E8' : '#141719',
+                            color: preset.mode === 'light' ? '#1E1D1A' : '#EEF0F2',
+                          }}
+                        >
+                          {preset.mode === 'light' ? (
+                            <Sun className="h-3 w-3" aria-hidden="true" />
+                          ) : (
+                            <Moon className="h-3 w-3" aria-hidden="true" />
+                          )}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center justify-between gap-2 px-2.5 py-2">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        {preset.accentColor && (
+                          <span
+                            className="h-2.5 w-2.5 shrink-0 rounded-full"
+                            style={{ backgroundColor: preset.accentColor }}
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span
+                          className="truncate text-[0.6875rem] font-semibold"
+                          style={{ color: active ? 'var(--text-primary)' : 'var(--text-secondary)' }}
+                        >
+                          {preset.name}
+                        </span>
+                      </div>
+                      {active && (
+                        <Check
+                          className="h-3.5 w-3.5 shrink-0"
+                          style={{ color: 'var(--accent-primary)' }}
+                          aria-hidden="true"
+                        />
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-            {WALLPAPER_PRESETS.map((preset) => {
+            {WALLPAPER_PRESETS.filter((p) => !p.imageUrl).map((preset) => {
               const active =
                 wallpaper.enabled &&
                 wallpaper.mode === 'gradient' &&
@@ -702,19 +820,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <button
                   key={preset.id}
                   type="button"
-                  onClick={() =>
-                    onUpdateWallpaper({
-                      enabled: true,
-                      mode: 'gradient',
-                      presetId: preset.id,
-                    })
-                  }
+                  onClick={() => onSelectWallpaperPreset(preset.id)}
                   className="isolate overflow-hidden rounded-[var(--radius-card)] border text-left transition-all focus-visible:border-[var(--ws-accent)] focus-visible:shadow-[0_0_0_0.125rem_var(--ws-accent-soft)]"
                   style={{ borderColor: active ? 'var(--accent-primary)' : 'var(--border-subtle)' }}
                 >
-                  <div className="h-12 w-full" style={{ backgroundImage: preset.css }} />
+                  <div className="h-10 w-full" style={{ backgroundImage: preset.css }} />
                   <div
-                    className="flex items-center justify-between px-2 py-1 text-[10px] font-medium"
+                    className="flex items-center justify-between px-2 py-1 text-[0.625rem] font-medium"
                     style={{
                       backgroundColor: 'var(--bg-surface)',
                       color: active ? 'var(--text-primary)' : 'var(--text-secondary)',

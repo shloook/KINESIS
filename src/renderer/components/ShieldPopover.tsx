@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ExternalLink, Fingerprint, Shield, ShieldAlert, ShieldCheck } from 'lucide-react';
 import type { ShieldStats, Tab } from '@shared/types';
 import { INTERNAL_ROUTES, extractHost, isInternalUrl } from '@shared/urls';
@@ -9,30 +10,115 @@ import {
   GlassToggleChip,
 } from '@renderer/components/ui/GlassControls';
 
+export type ShieldPopoverPlacement = 'sidebar-right' | 'below-end';
+
 interface ShieldPopoverProps {
   shield: ShieldStats;
   activeTab: Tab;
+  anchorEl: HTMLElement | null;
+  placement?: ShieldPopoverPlacement;
+  layoutKey?: string;
   onClose: () => void;
   onOpenDashboard: (url: string) => void;
 }
 
+const VIEWPORT_MARGIN = 12;
+const ANCHOR_GAP = 10;
+
 export const ShieldPopover: React.FC<ShieldPopoverProps> = ({
   shield,
   activeTab,
+  anchorEl,
+  placement = 'sidebar-right',
+  layoutKey,
   onClose,
   onOpenDashboard,
 }) => {
   const host = isInternalUrl(activeTab.url) ? '' : extractHost(activeTab.url);
   const siteAllowlisted = host ? shield.allowlist.includes(host) : false;
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [coords, setCoords] = useState<{ left: number; top: number; ready: boolean }>({
+    left: VIEWPORT_MARGIN,
+    top: VIEWPORT_MARGIN,
+    ready: false,
+  });
 
-  return (
+  const updatePosition = useCallback(() => {
+    const panel = panelRef.current;
+    if (!panel) return;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const panelRect = panel.getBoundingClientRect();
+    const popW = panelRect.width || Math.min(352, vw - VIEWPORT_MARGIN * 2);
+    const popH = Math.min(panelRect.height || 380, vh - VIEWPORT_MARGIN * 2);
+
+    let desiredLeft = VIEWPORT_MARGIN;
+    let desiredTop = vh - popH - VIEWPORT_MARGIN;
+
+    if (anchorEl && anchorEl.isConnected) {
+      const rect = anchorEl.getBoundingClientRect();
+      if (rect.width > 0 || rect.height > 0) {
+        if (placement === 'below-end') {
+          desiredLeft = rect.right - popW;
+          desiredTop = rect.bottom + 8;
+        } else {
+          // Beside the left sidebar Shield button, bottom-aligned with it.
+          desiredLeft = rect.right + ANCHOR_GAP;
+          desiredTop = rect.bottom - popH;
+        }
+      }
+    }
+
+    const maxLeft = Math.max(VIEWPORT_MARGIN, vw - popW - VIEWPORT_MARGIN);
+    const maxTop = Math.max(VIEWPORT_MARGIN, vh - popH - VIEWPORT_MARGIN);
+    const left = Math.min(Math.max(VIEWPORT_MARGIN, Math.round(desiredLeft)), Math.round(maxLeft));
+    const top = Math.min(Math.max(VIEWPORT_MARGIN, Math.round(desiredTop)), Math.round(maxTop));
+
+    setCoords((prev) =>
+      prev.left === left && prev.top === top && prev.ready ? prev : { left, top, ready: true }
+    );
+  }, [anchorEl, placement]);
+
+  useLayoutEffect(() => {
+    updatePosition();
+    const raf = window.requestAnimationFrame(updatePosition);
+    window.addEventListener('resize', updatePosition);
+    window.addEventListener('scroll', updatePosition, true);
+
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updatePosition) : null;
+    if (ro) {
+      if (panelRef.current) ro.observe(panelRef.current);
+      if (anchorEl && anchorEl.isConnected) ro.observe(anchorEl);
+    }
+
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener('resize', updatePosition);
+      window.removeEventListener('scroll', updatePosition, true);
+      ro?.disconnect();
+    };
+  }, [updatePosition, anchorEl, layoutKey, host]);
+
+  const content = (
     <div
       className="fixed inset-0 z-50"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="k-glass-surface k-glass-surface--elevated kinesis-pop absolute top-[5.5rem] right-4 w-[clamp(18rem,22vw,22rem)] p-4">
+      <div
+        ref={panelRef}
+        style={{
+          position: 'fixed',
+          left: `${coords.left}px`,
+          top: `${coords.top}px`,
+          maxWidth: 'calc(100vw - 24px)',
+          maxHeight: 'calc(100vh - 24px)',
+          overflowY: 'auto',
+          visibility: coords.ready ? 'visible' : 'hidden',
+        }}
+        className="k-glass-surface k-glass-surface--elevated kinesis-pop w-[clamp(18rem,22vw,22rem)] p-4"
+      >
         <div className="mb-3 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div
@@ -136,6 +222,8 @@ export const ShieldPopover: React.FC<ShieldPopoverProps> = ({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(content, document.body) : content;
 };
 
 function StatTile({

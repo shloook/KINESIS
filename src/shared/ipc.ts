@@ -153,11 +153,13 @@ export const IPC_CHANNELS = {
   DOWNLOAD_OPEN: 'kinesis:download:open',
   DOWNLOAD_REVEAL: 'kinesis:download:reveal',
   DOWNLOAD_CANCEL: 'kinesis:download:cancel',
+  DOWNLOAD_RETRY: 'kinesis:download:retry',
+  DOWNLOAD_REMOVE: 'kinesis:download:remove',
   DOWNLOAD_CLEAR: 'kinesis:download:clear',
+  DOWNLOAD_CLEAR_ALL: 'kinesis:download:clear-all',
 
-  // Persistent Sidebar WhatsApp Panel
+  // Persistent Isolated WhatsApp Workspace
   WHATSAPP_TOGGLE: 'kinesis:whatsapp:toggle',
-  WHATSAPP_TOGGLE_EXPAND: 'kinesis:whatsapp:toggle-expand',
   WHATSAPP_RELOAD: 'kinesis:whatsapp:reload',
   WHATSAPP_GET_STATE: 'kinesis:whatsapp:get-state',
 
@@ -395,7 +397,6 @@ export interface KinesisAPI {
 
   whatsapp: {
     toggle(): Promise<import('./types').WhatsAppState>;
-    toggleExpand(): Promise<import('./types').WhatsAppState>;
     reload(): Promise<void>;
     getState(): Promise<import('./types').WhatsAppState>;
   };
@@ -437,7 +438,10 @@ export interface KinesisAPI {
     open(id: string): Promise<void>;
     reveal(id: string): Promise<void>;
     cancel(id: string): Promise<void>;
+    retry(id: string): Promise<void>;
+    remove(id: string): Promise<void>;
     clearCompleted(): Promise<void>;
+    clearAll(): Promise<void>;
   };
 
   print: {

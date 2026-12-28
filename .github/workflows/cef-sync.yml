@@ -1,0 +1,84 @@
+name: Weekly Chromium & CEF Sync
+
+on:
+  schedule:
+    # Weekly Mondays at 06:00 UTC
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      apply_updates:
+        description: "Write updated CEF/submodule versions and open a PR"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  sync:
+    name: Sync CEF & Chromium (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04-arm
+            arch: arm64
+            label: Linux (arm64)
+          - os: windows-latest
+            arch: arm64
+            label: Windows (arm64)
+          - os: macos-15
+            arch: arm64
+            label: macOS Apple Silicon (arm64)
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Check/sync Chromium (depot_tools) and CEF releases
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARGS="--submodules"
+          if [ "${{ matrix.os }}" = "ubuntu-24.04-arm" ] && [ "${{ github.event_name != 'workflow_dispatch' || inputs.apply_updates }}" = "true" ]; then
+            ARGS="$ARGS --write"
+          fi
+          node scripts/sync-cef-version.mjs $ARGS
+
+      - name: Verify typecheck, tests, and renderer build
+        env:
+          KINESIS_ARCH: ${{ matrix.arch }}
+        run: |
+          npm run typecheck
+          npm test
+          npm run build:renderer
+
+      - name: Open sync PR when versions changed (Linux arm64 lead job)
+        if: matrix.os == 'ubuntu-24.04-arm' && (github.event_name != 'workflow_dispatch' || inputs.apply_updates)
+        uses: peter-evans/create-pull-request@v7
+        with:
+          branch: chore/cef-chromium-sync
+          title: "chore(cef): weekly Chromium & CEF stable sync"
+          commit-message: "chore(cef): sync Chromium & CEF to latest stable release"
+          body: |
+            Automated weekly sync checking:
+            - Optional Chromium (`depot_tools`) / CEF git submodules (when `.gitmodules` is configured)
+            - Pinned `CEF_VERSION` in `.github/workflows/release.yml` across all 6 target distributions (`macosarm64`, `macosx64`, `windows64`, `windowsarm64`, `linux64`, `linuxarm64`)
+            - Typecheck, unit/UI tests, and renderer build gates
+          labels: |
+            dependencies
+            ci

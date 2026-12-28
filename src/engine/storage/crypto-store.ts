@@ -64,17 +64,14 @@ export class SafeStorageKeyBackend implements KeyBackend {
 
     if (this.safeStorage && this.safeStorage.isEncryptionAvailable()) {
       if (fs.existsSync(this.keyFilePath)) {
-        try {
-          const encrypted = fs.readFileSync(this.keyFilePath);
-          const hex = this.safeStorage.decryptString(encrypted);
-          const buf = Buffer.from(hex, 'hex');
-          if (buf.length === 32) {
-            this.cachedKey = buf;
-            return buf;
-          }
-        } catch {
-          // Key corrupted or keychain changed; regenerate cleanly below.
+        const encrypted = fs.readFileSync(this.keyFilePath);
+        const hex = this.safeStorage.decryptString(encrypted);
+        const buf = Buffer.from(hex, 'hex');
+        if (buf.length !== 32) {
+          throw new Error('Stored OS vault master key has invalid length.');
         }
+        this.cachedKey = buf;
+        return buf;
       }
       const key = crypto.randomBytes(32);
       const wrapped = this.safeStorage.encryptString(key.toString('hex'));
@@ -241,11 +238,22 @@ export class CryptoStore {
       const plain = decryptBuffer(envelope, key);
       return { data: JSON.parse(plain.toString('utf-8')) as T, recoveredFromCorruption: false };
     } catch {
-      // Only back up primary DB file on corruption; never mutate user-chosen import paths.
+      // Only back up primary DB file on corruption; skip duplicate backups of identical bytes.
       if (sourcePath === this.dbFilePath) {
-        const backupPath = `${this.dbFilePath}.corrupt-${Date.now()}`;
         try {
-          fs.copyFileSync(this.dbFilePath, backupPath);
+          const raw = fs.readFileSync(this.dbFilePath);
+          const dir = path.dirname(this.dbFilePath);
+          const base = `${path.basename(this.dbFilePath)}.corrupt-`;
+          const alreadyBackedUp = fs
+            .readdirSync(dir)
+            .filter((name) => name.startsWith(base))
+            .some((name) => {
+              const cand = path.join(dir, name);
+              return fs.statSync(cand).size === raw.length && fs.readFileSync(cand).equals(raw);
+            });
+          if (!alreadyBackedUp) {
+            fs.copyFileSync(this.dbFilePath, `${this.dbFilePath}.corrupt-${Date.now()}`);
+          }
         } catch {
           // ignore
         }

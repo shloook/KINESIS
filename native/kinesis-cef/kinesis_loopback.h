@@ -3,9 +3,11 @@
 
 #include <algorithm>
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -93,6 +95,9 @@ class LoopbackStaticServer {
         listenFD_ = kInvalidSocket;
       }
       if (acceptThread_.joinable()) acceptThread_.join();
+      // Wait for all active request worker threads so Stop() cannot cause UAF.
+      std::unique_lock<std::mutex> lock(workersMu_);
+      workersCv_.wait(lock, [this]() { return activeWorkers_.load() == 0; });
     }
   }
 
@@ -144,11 +149,16 @@ class LoopbackStaticServer {
         << "Cache-Control: no-store\r\n"
         << "Connection: close\r\n\r\n";
     std::string h = hdr.str();
-    send(fd, h.data(), static_cast<int>(h.size()), 0);
+#if defined(MSG_NOSIGNAL)
+    constexpr int kSendFlags = MSG_NOSIGNAL;
+#else
+    constexpr int kSendFlags = 0;
+#endif
+    send(fd, h.data(), static_cast<int>(h.size()), kSendFlags);
     size_t sent = 0;
     while (sent < body.size()) {
       auto chunk = static_cast<int>(std::min<size_t>(65536, body.size() - sent));
-      auto n = send(fd, body.data() + sent, chunk, 0);
+      auto n = send(fd, body.data() + sent, chunk, kSendFlags);
       if (n <= 0) break;
       sent += static_cast<size_t>(n);
     }
@@ -160,11 +170,36 @@ class LoopbackStaticServer {
       socklen_t clientLen = sizeof(clientAddr);
       KinesisSocket client = accept(listenFD_, &clientAddr, &clientLen);
       if (client == kInvalidSocket) continue;
-      std::thread([this, client]() { HandleClient(client); }).detach();
+      if (!running_) {
+        CloseSocket(client);
+        break;
+      }
+      activeWorkers_.fetch_add(1);
+      std::thread([this, client]() {
+        HandleClient(client);
+        if (activeWorkers_.fetch_sub(1) == 1) {
+          std::lock_guard<std::mutex> lock(workersMu_);
+          workersCv_.notify_all();
+        }
+      }).detach();
     }
   }
 
   void HandleClient(KinesisSocket fd) {
+#if defined(_WIN32)
+    DWORD recvTimeoutMs = 5000;
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO,
+               reinterpret_cast<const char*>(&recvTimeoutMs), sizeof(recvTimeoutMs));
+#else
+    timeval tv{};
+    tv.tv_sec = 5;
+    tv.tv_usec = 0;
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+  #if defined(SO_NOSIGPIPE)
+    int noSigPipe = 1;
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, sizeof(noSigPipe));
+  #endif
+#endif
     char buf[8192];
     auto n = recv(fd, buf, sizeof(buf) - 1, 0);
     if (n <= 0) {
@@ -261,6 +296,9 @@ class LoopbackStaticServer {
   KinesisSocket listenFD_ = kInvalidSocket;
   uint16_t port_ = 0;
   std::atomic<bool> running_{false};
+  std::atomic<size_t> activeWorkers_{0};
+  std::mutex workersMu_;
+  std::condition_variable workersCv_;
   std::thread acceptThread_;
 };
 

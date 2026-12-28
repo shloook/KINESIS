@@ -12,11 +12,13 @@ import {
 import type {
   Bookmark,
   BrowserSettings,
+  DownloadItem,
   HistoryEntry,
   PluginManifest,
   ShieldStats,
   Workspace,
 } from '@shared/types';
+import { MAX_DOWNLOAD_HISTORY, sanitizeDownloadHistory } from '@shared/downloads';
 import { INTERNAL_ROUTES, isInternalUrl } from '@shared/urls';
 
 export interface PersistedTab {
@@ -41,6 +43,7 @@ export interface PersistedState {
   activeTabId: string | null;
   bookmarks: Bookmark[];
   history: HistoryEntry[];
+  downloads: DownloadItem[];
   shield: Pick<
     ShieldStats,
     | 'totalBlocked'
@@ -85,6 +88,7 @@ function createDefaultState(): PersistedState {
     activeTabId: null,
     bookmarks: DEFAULT_BOOKMARKS.map((b) => ({ ...b })),
     history: [],
+    downloads: [],
     shield: {
       totalBlocked: DEFAULT_SHIELD_STATS.totalBlocked,
       byCategory: { ...DEFAULT_SHIELD_STATS.byCategory },
@@ -167,6 +171,7 @@ export class StorageEngine {
         activeTabId: parsed.activeTabId ?? null,
         bookmarks: Array.isArray(parsed.bookmarks) ? parsed.bookmarks : defaults.bookmarks,
         history: Array.isArray(parsed.history) ? parsed.history.slice(0, MAX_HISTORY_ENTRIES) : [],
+        downloads: sanitizeDownloadHistory(parsed.downloads),
         shield: {
           ...defaults.shield,
           ...(parsed.shield ?? {}),
@@ -216,8 +221,28 @@ export class StorageEngine {
     const tmpPath = `${this.filePath}.${process.pid}.tmp`;
     try {
       const payload = JSON.stringify(this.state, null, 2);
-      fs.writeFileSync(tmpPath, payload, 'utf-8');
-      fs.renameSync(tmpPath, this.filePath);
+      const fd = fs.openSync(tmpPath, 'w');
+      try {
+        fs.writeFileSync(fd, payload, 'utf-8');
+        fs.fsyncSync(fd);
+      } finally {
+        fs.closeSync(fd);
+      }
+      // Retry briefly on transient Windows NTFS locks (AV/indexer EPERM/EBUSY).
+      let lastErr: unknown = null;
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        try {
+          fs.renameSync(tmpPath, this.filePath);
+          lastErr = null;
+          break;
+        } catch (err) {
+          const code = (err as NodeJS.ErrnoException)?.code;
+          if (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES') throw err;
+          lastErr = err;
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25 * (attempt + 1));
+        }
+      }
+      if (lastErr) throw lastErr;
       this.dirty = false;
     } catch {
       try {
@@ -397,5 +422,38 @@ export class StorageEngine {
       this.state.history = [];
     }
     this.scheduleSave();
+  }
+
+  getDownloads(): DownloadItem[] {
+    return this.state.downloads;
+  }
+
+  upsertDownload(item: DownloadItem): DownloadItem[] {
+    const idx = this.state.downloads.findIndex((d) => d.id === item.id);
+    if (idx >= 0) {
+      this.state.downloads = this.state.downloads.map((d, i) => (i === idx ? item : d));
+    } else {
+      this.state.downloads = [item, ...this.state.downloads].slice(0, MAX_DOWNLOAD_HISTORY);
+    }
+    this.scheduleSave();
+    return this.state.downloads;
+  }
+
+  removeDownload(id: string): DownloadItem[] {
+    this.state.downloads = this.state.downloads.filter((d) => d.id !== id);
+    this.scheduleSave();
+    return this.state.downloads;
+  }
+
+  clearCompletedDownloads(): DownloadItem[] {
+    this.state.downloads = this.state.downloads.filter((d) => d.state === 'progressing');
+    this.scheduleSave();
+    return this.state.downloads;
+  }
+
+  clearAllDownloads(): DownloadItem[] {
+    this.state.downloads = [];
+    this.scheduleSave();
+    return this.state.downloads;
   }
 }

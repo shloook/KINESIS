@@ -61,6 +61,7 @@ export class MemoryGraphEngine {
   private settings: GraphSettings;
   private excludedCount = 0;
   private hydrated = false;
+  private persistBlockedAfterCorruptRead = false;
   private saveTimer: NodeJS.Timeout | null = null;
   private dirty = false;
 
@@ -93,11 +94,18 @@ export class MemoryGraphEngine {
     this.hydrated = true;
 
     const loaded = this.cryptoStore.readEncryptedJson<PersistedEnvelope>();
+    if (loaded.recoveredFromCorruption || (loaded.data !== null && !loaded.data.snapshot)) {
+      // Never overwrite an unreadable/corrupt store on disk with an empty snapshot.
+      this.persistBlockedAfterCorruptRead = true;
+      return;
+    }
     if (loaded.data?.snapshot) {
       try {
         this.repo.importSnapshot(loaded.data.snapshot, 'replace');
       } catch {
         this.repo.clearAll();
+        this.persistBlockedAfterCorruptRead = true;
+        return;
       }
     }
     if (loaded.data?.settings) {
@@ -110,9 +118,16 @@ export class MemoryGraphEngine {
     this.privacyFilter.setCustomExclusions(this.settings.customExclusions);
     this.tracker.setSlidingWindowMs(this.settings.slidingWindowMs);
 
-    const pruned = this.repo.pruneExpired(this.settings.ttlDays, this.settings.minWeightToRetain);
-    if (pruned.prunedNodes > 0) {
-      this.scheduleSave();
+    if (!this.settings.memory_keep_all_time) {
+      const pruned = this.repo.pruneExpired(
+        this.settings.ttlDays,
+        this.settings.minWeightToRetain,
+        Date.now(),
+        true
+      );
+      if (pruned.prunedNodes > 0) {
+        this.scheduleSave();
+      }
     }
   }
 
@@ -325,6 +340,7 @@ export class MemoryGraphEngine {
 
   updateSettings(patch: Partial<GraphSettings>): GraphSettings {
     this.ensureHydrated();
+    const prevKeepAllTime = this.settings.memory_keep_all_time;
     this.settings = {
       ...this.settings,
       ...patch,
@@ -332,8 +348,27 @@ export class MemoryGraphEngine {
     };
     this.privacyFilter.setCustomExclusions(this.settings.customExclusions);
     this.tracker.setSlidingWindowMs(this.settings.slidingWindowMs);
+    if (prevKeepAllTime && !this.settings.memory_keep_all_time) {
+      const pruned = this.repo.pruneExpired(
+        this.settings.ttlDays,
+        this.settings.minWeightToRetain,
+        Date.now(),
+        true
+      );
+      if (pruned.prunedNodes > 0) {
+        this.emitDelta('prune', [], [], []);
+      }
+    }
     this.scheduleSave();
     return this.getSettings();
+  }
+
+  /** Runs automatic retention pruning only when hydrated and All-Time Memory is disabled. */
+  runAutomaticPrune(): PruneResult {
+    if (!this.hydrated || this.settings.memory_keep_all_time) {
+      return { prunedNodes: 0, prunedEdges: 0 };
+    }
+    return this.pruneExpired();
   }
 
   getStats(): GraphStatsPayload {
@@ -352,7 +387,15 @@ export class MemoryGraphEngine {
 
   pruneExpired(): PruneResult {
     this.ensureHydrated();
-    const res = this.repo.pruneExpired(this.settings.ttlDays, this.settings.minWeightToRetain);
+    if (this.settings.memory_keep_all_time) {
+      return { prunedNodes: 0, prunedEdges: 0 };
+    }
+    const res = this.repo.pruneExpired(
+      this.settings.ttlDays,
+      this.settings.minWeightToRetain,
+      Date.now(),
+      true
+    );
     if (res.prunedNodes > 0) {
       this.scheduleSave();
       this.emitDelta('prune', [], [], []);
@@ -378,6 +421,7 @@ export class MemoryGraphEngine {
       throw new Error('Could not decrypt snapshot with this device master key (file corrupted or wrong key).');
     }
     const res = this.repo.importSnapshot(read.data.snapshot, 'merge');
+    this.persistBlockedAfterCorruptRead = false;
     this.scheduleSave();
     this.emitDelta('import', [], [], []);
     return res;
@@ -385,6 +429,7 @@ export class MemoryGraphEngine {
 
   shredLocalMemory(): void {
     this.hydrated = true;
+    this.persistBlockedAfterCorruptRead = false;
     if (this.saveTimer) {
       clearTimeout(this.saveTimer);
       this.saveTimer = null;
@@ -513,6 +558,52 @@ export class MemoryGraphEngine {
     return stats;
   }
 
+  /**
+   * Non-destructively populates an empty graph from existing local browsing history.
+   * Never overwrites an unreadable encrypted database file on disk.
+   */
+  backfillFromHistory(
+    entries: Array<{
+      url: string;
+      title: string;
+      favicon?: string;
+      workspaceId: string;
+      visitedAt: number;
+    }>
+  ): number {
+    this.ensureHydrated();
+    if (!this.settings.captureEnabled || this.repo.getCounts().nodeCount > 0 || entries.length === 0) {
+      return 0;
+    }
+
+    const ordered = [...entries]
+      .filter((e) => e && typeof e.url === 'string' && e.url.trim().length > 0)
+      .sort((a, b) => a.visitedAt - b.visitedAt)
+      .slice(-200);
+
+    let ingested = 0;
+    for (const entry of ordered) {
+      const res = this.ingestCapturedEvent({
+        url: entry.url,
+        title: entry.title,
+        favicon: entry.favicon,
+        transitionType: 'typed',
+        tabId: `backfill-${entry.workspaceId}`,
+        workspaceId: entry.workspaceId,
+        timestamp: entry.visitedAt,
+      });
+      if (res.ingested) ingested += 1;
+    }
+
+    if (ingested > 0) {
+      if (!this.persistBlockedAfterCorruptRead) {
+        this.flushSync();
+      }
+      this.emitDelta('capture', [], [], []);
+    }
+    return ingested;
+  }
+
   private scheduleSave(delayMs: number = 900): void {
     this.dirty = true;
     if (this.saveTimer) return;
@@ -528,6 +619,7 @@ export class MemoryGraphEngine {
       clearTimeout(this.saveTimer);
       this.saveTimer = null;
     }
+    if (this.persistBlockedAfterCorruptRead) return;
     if (!this.hydrated || (!this.dirty && fs.existsSync(this.cryptoStore.dbFilePath))) return;
     try {
       const payload: PersistedEnvelope = {

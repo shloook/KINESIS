@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { WallpaperSettings } from '@shared/types';
+import {
+  resolveWallpaperFromConfig,
+  type AppearanceWallpaperConfig,
+} from '@shared/appearanceConfig';
 import { kinesisService } from '@renderer/services/kinesisService';
 
 const WALLPAPER_STORAGE_KEY = 'kinesis:wallpaper';
@@ -56,14 +60,11 @@ export function useWallpaper(serverWallpaper: WallpaperSettings | undefined) {
     writeLocalWallpaper(serverWallpaper);
   }, [serverWallpaper]);
 
-  const update = useCallback((patch: Partial<WallpaperSettings>) => {
+  const update = useCallback((patch: AppearanceWallpaperConfig) => {
     setWallpaperState((prev) => {
-      const next: WallpaperSettings = { ...prev, ...patch };
-      if (next.enabled && next.mode === 'none') {
-        next.mode = next.customImageUrl || next.customImageDataUrl ? 'image' : 'gradient';
-        if (next.mode === 'gradient' && (!next.presetId || next.presetId === 'pure-black')) {
-          next.presetId = 'oled-fog';
-        }
+      const next = resolveWallpaperFromConfig(prev, patch);
+      if (next.enabled && next.mode === 'gradient' && (!next.presetId || next.presetId === 'pure-black')) {
+        next.presetId = 'oled-fog';
       }
       writeLocalWallpaper(next);
       void kinesisService.settings.update({ wallpaper: next });

@@ -9,6 +9,7 @@ import { PluginManager } from '@core/plugins/PluginManager';
 import { COSMETIC_AD_HIDE_CSS, PrivacyEngine } from '@core/privacy/PrivacyEngine';
 import { buildAdShieldScript } from '@core/privacy/adShieldScript';
 import { buildFingerprintShieldScript } from '@core/privacy/fingerprintShield';
+import { buildWhatsAppLayoutCss } from '@core/privacy/oledStylesheet';
 import { getConsistentDesktopUserAgent } from '@core/privacy/userAgent';
 import { TimeTravelEngine } from '@core/timetravel/TimeTravelEngine';
 import { buildTimeTravelCaptureScript } from '@core/timetravel/tabCaptureScript';
@@ -250,7 +251,7 @@ function main(): void {
 
   let devToolsMode: DevToolsMode = 'closed';
   let consoleLogs: ConsoleLogEntry[] = [];
-  let downloads: DownloadItem[] = [];
+  let downloads: DownloadItem[] = [...storage.getDownloads()];
   let closedStack: Array<Pick<Tab, 'workspaceId' | 'url' | 'title' | 'pinned'>> = [];
   let findState: FindInPageState = { active: false, query: '', activeMatchOrdinal: 0, matches: 0 };
   let hostPrinters: string[] = [];
@@ -316,20 +317,25 @@ function main(): void {
     });
   let whatsappState: WhatsAppState = {
     open: false,
-    expanded: false,
-    panelWidth: 356,
     loading: false,
     unreadCount: 0,
     partition: 'persist:kinesis-whatsapp',
   };
 
   const osVault = new HostVaultSafeStorage();
+  let memoryShreddedThisSession = false;
+  let historyBackfillAttempted = false;
   const memoryEngine = new MemoryGraphEngine({
     storageDir: path.join(USER_DATA_DIR, 'memory-graph'),
     safeStorage: osVault,
     deferHydrate: true,
     onDelta: (delta) => emitToShell('graph-updated', delta),
   });
+  const backfillMemoryIfEmpty = () => {
+    if (memoryShreddedThisSession || historyBackfillAttempted) return;
+    historyBackfillAttempted = true;
+    memoryEngine.backfillFromHistory(storage.getHistory());
+  };
 
   const timeTravelEngine = new TimeTravelEngine({
     resolveGraphNodeId: (url) => {
@@ -730,12 +736,7 @@ function main(): void {
         startedAt: downloads.find((d) => d.id === dlId)?.startedAt ?? Date.now(),
         workspaceId: String(payload.workspaceId || activeWorkspaceId),
       };
-      const existingIdx = downloads.findIndex((d) => d.id === dlId);
-      if (existingIdx >= 0) {
-        downloads = downloads.map((d, i) => (i === existingIdx ? item : d));
-      } else {
-        downloads = [item, ...downloads].slice(0, 100);
-      }
+      downloads = storage.upsertDownload(item);
       emitPatch({ downloads });
       return;
     }
@@ -813,6 +814,8 @@ function main(): void {
       const url = String(payload.url || '');
       const idx = tabs.findIndex((t) => t.id === tabId);
       if (idx === -1 || !url) return;
+      const prevUrl = tabs[idx].url;
+      const nextTitle = prevUrl === url ? tabs[idx].title : '';
       const next = [...tabs];
       next[idx] = {
         ...next[idx],
@@ -822,10 +825,10 @@ function main(): void {
         error: null,
       };
       tabs = next;
-      storage.recordHistory(url, next[idx].title, next[idx].workspaceId, next[idx].favicon);
+      storage.recordHistory(url, nextTitle || url, next[idx].workspaceId, next[idx].favicon);
       memoryEngine.enqueueCapture({
         url,
-        title: next[idx].title,
+        title: nextTitle,
         favicon: next[idx].favicon,
         transitionType: 'link',
         tabId,
@@ -842,6 +845,18 @@ function main(): void {
       const idx = tabs.findIndex((t) => t.id === tabId);
       if (idx !== -1 && title) {
         tabs = tabs.map((t, i) => (i === idx ? { ...t, title } : t));
+        const updatedTab = tabs[idx];
+        if (!isInternalUrl(updatedTab.url)) {
+          memoryEngine.enqueueCapture({
+            url: updatedTab.url,
+            title,
+            favicon: updatedTab.favicon,
+            transitionType: 'link',
+            tabId,
+            workspaceId: updatedTab.workspaceId,
+            timestamp: Date.now(),
+          });
+        }
         persistTabs();
         emitPatch({ tabs });
       }
@@ -850,6 +865,14 @@ function main(): void {
     if (event === 'host.tabLoading') {
       const tabId = String(payload.tabId || '');
       const loading = Boolean(payload.loading);
+      if (tabId === '__whatsapp__') {
+        whatsappState = { ...whatsappState, loading };
+        emitPatch({ whatsapp: whatsappState });
+        if (!loading) {
+          sendHostCmd('shell.injectCss', { tabId: '__whatsapp__', css: buildWhatsAppLayoutCss() });
+        }
+        return;
+      }
       tabs = tabs.map((t) =>
         t.id === tabId
           ? {
@@ -1538,12 +1561,6 @@ function main(): void {
       emitPatch({ whatsapp: whatsappState });
       return whatsappState;
     },
-    'whatsapp.toggleExpand': () => {
-      whatsappState = { ...whatsappState, expanded: !whatsappState.expanded };
-      sendHostCmd('shell.setWhatsApp', whatsappState as unknown as Record<string, unknown>);
-      emitPatch({ whatsapp: whatsappState });
-      return whatsappState;
-    },
     'whatsapp.reload': () => sendHostCmd('shell.reloadWhatsApp', {}),
     'whatsapp.getState': () => whatsappState,
 
@@ -1639,11 +1656,32 @@ function main(): void {
     'downloads.cancel': (id) => {
       const dlId = String(id);
       sendHostCmd('shell.downloadAction', { action: 'cancel', id: dlId });
-      downloads = downloads.map((d) => (d.id === dlId ? { ...d, state: 'cancelled' } : d));
+      const existing = downloads.find((d) => d.id === dlId);
+      if (existing) {
+        downloads = storage.upsertDownload({ ...existing, state: 'cancelled' });
+        emitPatch({ downloads });
+      }
+    },
+    'downloads.retry': (id) => {
+      const dl = downloads.find((d) => d.id === String(id));
+      if (!dl || !/^https?:\/\//i.test(dl.url)) return;
+      createTab(dl.url, { workspaceId: dl.workspaceId || activeWorkspaceId });
+    },
+    'downloads.remove': (id) => {
+      downloads = storage.removeDownload(String(id));
       emitPatch({ downloads });
     },
     'downloads.clearCompleted': () => {
-      downloads = downloads.filter((d) => d.state === 'progressing');
+      downloads = storage.clearCompletedDownloads();
+      emitPatch({ downloads });
+    },
+    'downloads.clearAll': () => {
+      for (const dl of downloads) {
+        if (dl.state === 'progressing') {
+          sendHostCmd('shell.downloadAction', { action: 'cancel', id: dl.id });
+        }
+      }
+      downloads = storage.clearAllDownloads();
       emitPatch({ downloads });
     },
 
@@ -1669,8 +1707,12 @@ function main(): void {
       return { ok: true };
     },
 
-    'graph.querySubgraph': (params) => memoryEngine.querySubgraph(QuerySubgraphParamsSchema.parse(params ?? {})),
+    'graph.querySubgraph': (params) => {
+      backfillMemoryIfEmpty();
+      return memoryEngine.querySubgraph(QuerySubgraphParamsSchema.parse(params ?? {}));
+    },
     'graph.searchNodes': (query, filters) => {
+      backfillMemoryIfEmpty();
       const parsed = SearchNodesArgsSchema.parse({ query, filters });
       return memoryEngine.searchNodes(parsed.query, parsed.filters);
     },
@@ -1683,7 +1725,10 @@ function main(): void {
       const parsed = DeleteNodeArgsSchema.parse({ nodeId, cascadeEdges });
       memoryEngine.deleteNode(parsed.nodeId, parsed.cascadeEdges ?? true);
     },
-    'graph.getStats': () => memoryEngine.getStats(),
+    'graph.getStats': () => {
+      backfillMemoryIfEmpty();
+      return memoryEngine.getStats();
+    },
     'graph.getSettings': () => memoryEngine.getSettings(),
     'graph.updateSettings': (patch) => memoryEngine.updateSettings(UpdateGraphSettingsSchema.parse(patch ?? {})),
     'graph.pruneExpired': () => memoryEngine.pruneExpired(),
@@ -1707,7 +1752,10 @@ function main(): void {
       const imported = memoryEngine.importEncryptedFromFile(picked[0]);
       return { ok: true, ...imported };
     },
-    'graph.shredLocalMemory': () => memoryEngine.shredLocalMemory(),
+    'graph.shredLocalMemory': () => {
+      memoryShreddedThisSession = true;
+      return memoryEngine.shredLocalMemory();
+    },
     'graph.seedSample': () => memoryEngine.seedSampleMemory(),
   };
 
@@ -1804,9 +1852,30 @@ function main(): void {
     }
   });
 
-  process.on('SIGTERM', () => {
+  // Periodically prune expired Memory entries when already hydrated and All-Time mode is off.
+  const pruneTimer = setInterval(() => {
+    memoryEngine.runAutomaticPrune();
+  }, 6 * 60 * 60 * 1000);
+  pruneTimer.unref?.();
+
+  let shuttingDown = false;
+  const shutdownCleanly = () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    clearInterval(pruneTimer);
+    storage.flushSync();
     memoryEngine.close();
+  };
+  process.on('SIGINT', () => {
+    shutdownCleanly();
     process.exit(0);
+  });
+  process.on('SIGTERM', () => {
+    shutdownCleanly();
+    process.exit(0);
+  });
+  process.stdin.on('end', () => {
+    shutdownCleanly();
   });
 }
 

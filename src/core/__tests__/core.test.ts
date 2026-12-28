@@ -4,6 +4,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import {
+  canRetryDownload,
+  filterDownloads,
+  formatDownloadDomain,
+  getDownloadStatusMeta,
+  sanitizeDownloadHistory,
+} from '../../shared/downloads';
+import type { DownloadItem } from '../../shared/types';
+import {
   extractHost,
   getInternalRoute,
   isInternalUrl,
@@ -45,9 +53,13 @@ import {
   buildWhatsAppLayoutCss,
   buildWhatsAppThemeCss,
 } from '../privacy/oledStylesheet';
-import { CENTRAL_THEME_PRESETS, WORKSPACE_ACCENT_MAP, toThemeBroadcast } from '../../shared/themes';
-import { computeThemeContrastTokens, getContrastTextColor, isLightSurface } from '../../shared/contrast';
-import { DEFAULT_SETTINGS } from '../../shared/defaults';
+import { CENTRAL_THEME_PRESETS, WALLPAPER_THEME_PRESETS, WORKSPACE_ACCENT_MAP, toThemeBroadcast } from '../../shared/themes';
+import { computeThemeContrastTokens, getContrastRatio, getContrastTextColor, isLightSurface } from '../../shared/contrast';
+import { DEFAULT_SETTINGS, WALLPAPER_PRESETS } from '../../shared/defaults';
+import {
+  resolveThemeWithOverrides,
+  resolveWallpaperFromConfig,
+} from '../../shared/appearanceConfig';
 import '../../renderer/polyfills/uint8ToHex';
 import { compileCustomRule } from '../privacy/filterLists';
 import { buildFingerprintShieldScript } from '../privacy/fingerprintShield';
@@ -615,11 +627,13 @@ test('contrast engine: inverts text to #000000 on light surfaces and defines all
   assert.equal(slateContrast.onSuccess, '#000000');
 
   const calm = CENTRAL_THEME_PRESETS.find((t) => t.id === 'calm-linen')!;
-  assert.equal(calm.bgBase, '#f8fafc');
-  assert.equal(calm.bgSurface, '#ffffff');
-  assert.equal(calm.textSecondary, '#475569');
+  assert.equal(calm.bgBase, '#F7F4EC');
+  assert.equal(calm.bgSurface, '#FAF7F0');
+  assert.equal(calm.textSecondary, '#544E44');
   assert.equal(calm.accent, '#7A8A7A');
   assert.equal(calm.warning, '#B87E50');
+  assert.ok(getContrastRatio(calm.textPrimary, calm.bgBase) >= 7);
+  assert.ok(getContrastRatio(calm.textSecondary, calm.bgBase) >= 4.5);
 
   const oled = CENTRAL_THEME_PRESETS.find((t) => t.id === 'obsidian')!;
   assert.equal(oled.bgBase, '#000000');
@@ -1104,14 +1118,21 @@ test('global design system: solid non-glass surfaces, no outer glow, sharp Quick
   assert.ok(indexCss.includes('font-size: 16px;'));
   assert.ok(indexCss.includes('stroke-width: 1.85;'));
 
-  // Quick Access tiles: compact 8px padding, crisp integer 48px vector icons, zero dark box/scale()
+  // Quick Access tiles: transparent icon-only buttons, compact 8px padding, crisp 48px vectors, no Live badge
   assert.ok(newTabTsx.includes('w-[5rem]'));
   assert.ok(newTabTsx.includes('p-2'));
   assert.ok(newTabTsx.includes('size={48}'));
   assert.ok(newTabTsx.includes('h-12 w-12'));
   assert.ok(newTabTsx.includes('k-hover-radial'));
   assert.ok(newTabTsx.includes("shapeRendering: 'geometricPrecision'"));
+  assert.ok(newTabTsx.includes('aria-label={item.title}'));
+  assert.ok(newTabTsx.includes('title={item.title}'));
+  assert.ok(newTabTsx.includes("style={{ backgroundColor: 'transparent' }}"));
+  assert.equal(newTabTsx.includes("online ? 'Live' : 'Offline'"), false);
+  assert.equal(/>\s*\{item\.title\}\s*</.test(newTabTsx), false);
   assert.equal(newTabTsx.includes('group-hover:scale-108'), false);
+  assert.equal(newTabTsx.includes('const { online, shortcuts }'), false);
+  assert.ok(newTabTsx.includes("backgroundColor: hasWallpaper ? 'var(--bg-elevated)' : 'transparent'"));
 
   // No stray Page Navigation popup/overlay or omnibox focus popup
   assert.equal(fs.existsSync(path.resolve('src/renderer/components/PageNavOverlay.tsx')), false);
@@ -1847,4 +1868,357 @@ test('cross-platform host, lazy bundle splitting, opt-in time-travel & completed
   // Non-player endpoints pass through untouched
   const browseRes = await mockFetch('https://www.youtube.com/youtubei/v1/browse');
   assert.equal(await browseRes.text(), '{"browse":true}');
+});
+
+test('built-in theme-adaptive wallpapers: assets exist, map cleanly to dark/light themes, meet AA contrast & zero violet', () => {
+  const expected = [
+    { id: 'sage-hills', file: 'sage-hills.jpg', mode: 'dark' },
+    { id: 'terracotta-dunes', file: 'terracotta-dunes.jpg', mode: 'dark' },
+    { id: 'graphite-folds', file: 'graphite-folds.jpg', mode: 'dark' },
+    { id: 'coastal-horizon', file: 'coastal-horizon.jpg', mode: 'dark' },
+    { id: 'dusty-twilight', file: 'dusty-twilight.jpg', mode: 'dark' },
+    { id: 'natural-linen', file: 'natural-linen.jpg', mode: 'light' },
+  ] as const;
+
+  for (const item of expected) {
+    const assetPath = path.resolve('public/wallpapers', item.file);
+    assert.equal(fs.existsSync(assetPath), true, `Missing wallpaper asset ${item.file}`);
+    assert.ok(fs.statSync(assetPath).size > 10_000, `Wallpaper asset ${item.file} looks empty`);
+
+    const preset = WALLPAPER_PRESETS.find((p) => p.id === item.id);
+    assert.ok(preset, `Missing preset ${item.id}`);
+    assert.equal(preset.imageUrl, `./wallpapers/${item.file}`);
+    assert.equal(preset.mode, item.mode);
+    assert.ok(preset.themeId, `Missing themeId on ${item.id}`);
+
+    const theme = WALLPAPER_THEME_PRESETS.find((t) => t.id === preset.themeId);
+    assert.ok(theme, `Missing derived theme ${preset.themeId}`);
+    assert.equal(theme.mode, item.mode);
+    assert.ok(getContrastRatio(theme.textPrimary, theme.bgBase) >= 7, `${item.id} primary/base contrast`);
+    assert.ok(getContrastRatio(theme.textPrimary, theme.bgSurface) >= 7, `${item.id} primary/surface contrast`);
+    assert.ok(getContrastRatio(theme.textSecondary, theme.bgBase) >= 4.5, `${item.id} secondary/base contrast`);
+    assert.ok(getContrastRatio(theme.textSecondary, theme.bgSurface) >= 4.5, `${item.id} secondary/surface contrast`);
+    assert.equal(/#A78BFA|#818CF8|#6366F1|#8B5CF6/i.test(JSON.stringify(theme)), false);
+  }
+
+  // Appearance config layer validates color overrides, clamps dim/blur, and resolves preset/source shorthand
+  const baseLight = WALLPAPER_THEME_PRESETS.find((t) => t.id === 'wp-natural-linen')!;
+  const overridden = resolveThemeWithOverrides(baseLight, {
+    mode: 'light',
+    accent: '#9A6E4E',
+    bgBase: 'not-a-color',
+    bgSurface: '#F5EFE4',
+  });
+  assert.equal(overridden.accent, '#9A6E4E');
+  assert.equal(overridden.bgBase, baseLight.bgBase);
+  assert.equal(overridden.bgSurface, '#F5EFE4');
+
+  const resolvedWp = resolveWallpaperFromConfig(DEFAULT_SETTINGS.wallpaper, {
+    source: 'sage-hills',
+    dimOpacity: 2.5,
+    blurPx: 99,
+  });
+  assert.equal(resolvedWp.enabled, true);
+  assert.equal(resolvedWp.mode, 'gradient');
+  assert.equal(resolvedWp.presetId, 'sage-hills');
+  assert.equal(resolvedWp.dimOpacity, 0.92);
+  assert.equal(resolvedWp.blurPx, 32);
+
+  const customUrlWp = resolveWallpaperFromConfig(DEFAULT_SETTINGS.wallpaper, {
+    source: 'kinesis-media://wallpaper/custom.jpg',
+    dimOpacity: -1,
+  });
+  assert.equal(customUrlWp.mode, 'image');
+  assert.equal(customUrlWp.customImageUrl, 'kinesis-media://wallpaper/custom.jpg');
+  assert.equal(customUrlWp.dimOpacity, 0);
+});
+
+test('downloads page: routing, corrupt-state sanitization, filtering, local persistence & UI rendering', () => {
+  // 1. Route & alias resolution
+  assert.equal(resolveOmniboxInput('kinesis://downloads'), 'kinesis://downloads');
+  assert.equal(resolveOmniboxInput('chrome://downloads'), 'kinesis://downloads');
+  assert.equal(resolveOmniboxInput('about://downloads'), 'kinesis://downloads');
+  assert.equal(resolveOmniboxInput('@downloads'), 'kinesis://downloads');
+  assert.equal(resolveOmniboxInput('/downloads'), 'kinesis://downloads');
+  assert.equal(getInternalRoute('kinesis://downloads'), 'downloads');
+
+  // 2. Sanitization gracefully handles missing/corrupted values
+  assert.deepEqual(sanitizeDownloadHistory(null), []);
+  assert.deepEqual(sanitizeDownloadHistory('broken'), []);
+  const sanitized = sanitizeDownloadHistory([
+    null,
+    { bad: true },
+    {
+      id: 'dl-corrupt',
+      filename: '',
+      url: 'https://example.org/file.zip',
+      totalBytes: -5,
+      receivedBytes: Number.NaN,
+      state: 'mystery',
+      startedAt: -10,
+      workspaceId: '',
+    },
+  ]);
+  assert.equal(sanitized.length, 1);
+  assert.equal(sanitized[0].filename, 'download');
+  assert.equal(sanitized[0].state, 'interrupted');
+  assert.equal(sanitized[0].totalBytes, 0);
+  assert.equal(sanitized[0].receivedBytes, 0);
+  assert.equal(sanitized[0].workspaceId, 'personal');
+
+  // 3. Filtering, domain formatting, status labels & retry eligibility
+  const sample: DownloadItem[] = [
+    {
+      id: 'dl-1',
+      filename: 'kinesis-report.pdf',
+      url: 'https://www.docs.example.com/files/kinesis-report.pdf',
+      savePath: '/tmp/kinesis-report.pdf',
+      totalBytes: 2048,
+      receivedBytes: 2048,
+      state: 'completed',
+      startedAt: 1700000000000,
+      workspaceId: 'personal',
+    },
+    {
+      id: 'dl-2',
+      filename: 'bundle.tar.gz',
+      url: 'https://releases.kinesis.dev/bundle.tar.gz',
+      savePath: '/tmp/bundle.tar.gz',
+      totalBytes: 1000,
+      receivedBytes: 500,
+      state: 'progressing',
+      startedAt: 1700000100000,
+      workspaceId: 'work',
+    },
+    {
+      id: 'dl-3',
+      filename: 'failed-archive.zip',
+      url: 'https://cdn.example.net/failed-archive.zip',
+      savePath: '',
+      totalBytes: 4096,
+      receivedBytes: 1024,
+      state: 'interrupted',
+      startedAt: 1700000200000,
+      workspaceId: 'personal',
+    },
+    {
+      id: 'dl-4',
+      filename: 'canceled-image.png',
+      url: 'javascript:alert(1)',
+      savePath: '',
+      totalBytes: 512,
+      receivedBytes: 0,
+      state: 'cancelled',
+      startedAt: 1700000300000,
+      workspaceId: 'research',
+    },
+  ];
+  assert.equal(formatDownloadDomain(sample[0].url), 'docs.example.com');
+  assert.equal(getDownloadStatusMeta('completed').label, 'Completed');
+  assert.equal(getDownloadStatusMeta('progressing').label, 'In Progress');
+  assert.equal(getDownloadStatusMeta('interrupted').label, 'Failed');
+  assert.equal(getDownloadStatusMeta('cancelled').label, 'Canceled');
+  assert.equal(canRetryDownload(sample[0]), false);
+  assert.equal(canRetryDownload(sample[1]), false);
+  assert.equal(canRetryDownload(sample[2]), true);
+  assert.equal(canRetryDownload(sample[3]), false);
+
+  assert.equal(filterDownloads(sample, '', 'all').length, 4);
+  assert.equal(filterDownloads(sample, '', 'completed').length, 1);
+  assert.equal(filterDownloads(sample, 'docs.example.com', 'all')[0].id, 'dl-1');
+  assert.equal(filterDownloads(sample, 'archive', 'interrupted')[0].id, 'dl-3');
+  assert.equal(filterDownloads(sample, 'missing', 'all').length, 0);
+
+  // 4. Local-first StorageEngine persistence & corrupt downloads recovery
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kinesis-dl-'));
+  try {
+    const store = new StorageEngine(tmpDir);
+    store.upsertDownload(sample[0]);
+    store.upsertDownload(sample[1]);
+    store.upsertDownload(sample[2]);
+    store.flushSync();
+
+    const reloaded = new StorageEngine(tmpDir);
+    assert.equal(reloaded.getDownloads().length, 3);
+    reloaded.removeDownload('dl-3');
+    assert.equal(reloaded.getDownloads().some((d) => d.id === 'dl-3'), false);
+    reloaded.clearCompletedDownloads();
+    assert.deepEqual(reloaded.getDownloads().map((d) => d.id), ['dl-2']);
+    reloaded.clearAllDownloads();
+    assert.equal(reloaded.getDownloads().length, 0);
+    reloaded.flushSync();
+
+    fs.writeFileSync(
+      path.join(tmpDir, 'kinesis-state.json'),
+      JSON.stringify({ downloads: 'corrupted' }),
+      'utf-8'
+    );
+    const recovered = new StorageEngine(tmpDir);
+    assert.deepEqual(recovered.getDownloads(), []);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 5. Navigation wiring checks
+  assert.ok(fs.readFileSync(path.resolve('src/renderer/App.tsx'), 'utf8').includes("internalRoute === 'downloads'"));
+  assert.ok(fs.readFileSync(path.resolve('src/renderer/components/BookmarkBar.tsx'), 'utf8').includes('INTERNAL_ROUTES.downloads.url'));
+  assert.ok(fs.readFileSync(path.resolve('src/renderer/components/OmniboxBar.tsx'), 'utf8').includes('INTERNAL_ROUTES.downloads.url'));
+  assert.ok(fs.readFileSync(path.resolve('src/renderer/components/DownloadsPopover.tsx'), 'utf8').includes('Open Downloads Page'));
+  assert.ok(fs.readFileSync(path.resolve('src/renderer/components/CommandPalette.tsx'), 'utf8').includes('INTERNAL_ROUTES.downloads.url'));
+});
+
+test('moon/sun theme icons & macOS Keychain safety guard', () => {
+  const settings = fs.readFileSync(path.resolve('src/renderer/views/SettingsView.tsx'), 'utf8');
+  const newTab = fs.readFileSync(path.resolve('src/renderer/views/NewTabView.tsx'), 'utf8');
+  const plugins = fs.readFileSync(path.resolve('src/renderer/views/PluginsView.tsx'), 'utf8');
+  const palette = fs.readFileSync(path.resolve('src/renderer/components/CommandPalette.tsx'), 'utf8');
+  for (const [name, src] of [
+    ['SettingsView', settings],
+    ['NewTabView', newTab],
+    ['PluginsView', plugins],
+    ['CommandPalette', palette],
+  ] as const) {
+    assert.ok(src.includes('<Sun') && src.includes('<Moon'), `${name} should use Sun/Moon icons`);
+    assert.equal(src.includes('{preset.mode}'), false, `${name} should not render raw mode text`);
+    assert.equal(src.includes('mode.toUpperCase()'), false, `${name} should not render uppercase mode text`);
+  }
+  const macPlatform = fs.readFileSync(path.resolve('native/kinesis-cef/platform_mac.mm'), 'utf8');
+  assert.ok(macPlatform.includes('st != errSecItemNotFound'));
+  assert.equal(macPlatform.includes('SecItemUpdate('), false);
+});
+
+test('stability & teardown locks: autorelease pool, alive guards, loopback drain, SIGPIPE, daemon flush & GPU pass-through', () => {
+  const sharedH = fs.readFileSync(path.resolve('native/kinesis-cef/kinesis_shared.h'), 'utf8');
+  const loopbackH = fs.readFileSync(path.resolve('native/kinesis-cef/kinesis_loopback.h'), 'utf8');
+  const browserH = fs.readFileSync(path.resolve('native/kinesis-cef/kinesis_browser.h'), 'utf8');
+  const clientMm = fs.readFileSync(path.resolve('native/kinesis-cef/kinesis_client.mm'), 'utf8');
+  const helperCc = fs.readFileSync(path.resolve('native/kinesis-cef/kinesis_helper.cc'), 'utf8');
+  const mainMm = fs.readFileSync(path.resolve('native/kinesis-cef/main.mm'), 'utf8');
+  const crossCc = fs.readFileSync(path.resolve('native/kinesis-cef/kinesis_main_cross.cc'), 'utf8');
+  const daemonTs = fs.readFileSync(path.resolve('src/host/engine-daemon.ts'), 'utf8');
+  const storageTs = fs.readFileSync(path.resolve('src/core/storage/StorageEngine.ts'), 'utf8');
+
+  // P0: pure C++ JsonEncodeString, GPU env/settings helpers, no CEF JsonEncodeString in hosts
+  assert.ok(sharedH.includes('inline std::string JsonEncodeString'));
+  assert.ok(sharedH.includes('IsHardwareAccelerationDisabled'));
+  assert.ok(sharedH.includes('ParseGpuSwitchesFromEnv'));
+  assert.equal(mainMm.includes('static std::string JsonEncodeString'), false);
+  assert.equal(crossCc.includes('std::string JsonEncodeString'), false);
+
+  // P0: loopback SO_RCVTIMEO, MSG_NOSIGNAL / SO_NOSIGPIPE, worker drain in Stop()
+  assert.ok(loopbackH.includes('SO_RCVTIMEO'));
+  assert.ok(loopbackH.includes('SO_NOSIGPIPE'));
+  assert.ok(loopbackH.includes('MSG_NOSIGNAL'));
+  assert.ok(loopbackH.includes('activeWorkers_'));
+  assert.ok(loopbackH.includes('workersCv_.wait'));
+
+  // P0: shared atomic<bool> alive guards across client, macOS host, and Win/Linux host
+  assert.ok(browserH.includes('std::shared_ptr<std::atomic<bool>> alive'));
+  assert.ok(clientMm.includes('alive_->load()'));
+  assert.ok(mainMm.includes('std::signal(SIGPIPE, SIG_IGN)'));
+  assert.ok(crossCc.includes('std::signal(SIGPIPE, SIG_IGN)'));
+  assert.ok(mainMm.includes('Inner autorelease pool drains'));
+  assert.ok(mainMm.includes('alive->exchange(false)'));
+  assert.ok(crossCc.includes('alive->exchange(false)'));
+
+  // P0: V8 context null check in helper
+  assert.ok(helperCc.includes('auto ctx = CefV8Context::GetCurrentContext();'));
+  assert.ok(helperCc.includes('if (ctx)'));
+
+  // P1: daemon flushes storage + memoryEngine, cross-platform host waits before TerminateProcess/SIGKILL, fsync + retry
+  assert.ok(daemonTs.includes('storage.flushSync()'));
+  assert.ok(crossCc.includes('WaitForSingleObject(childProcess, 1500)'));
+  assert.ok(crossCc.includes('kill(childPid, SIGTERM)'));
+  assert.ok(storageTs.includes('fs.fsyncSync(fd)'));
+  assert.ok(storageTs.includes("code !== 'EPERM' && code !== 'EBUSY'"));
+
+  // P2: GPU acceleration setting & KINESIS_GPU_FLAGS wired on all platforms
+  assert.ok(mainMm.includes('IsHardwareAccelerationDisabled(userDataDir_)'));
+  assert.ok(mainMm.includes('ParseGpuSwitchesFromEnv()'));
+  assert.ok(crossCc.includes('IsHardwareAccelerationDisabled(userDataDir_)'));
+  assert.ok(crossCc.includes('ParseGpuSwitchesFromEnv()'));
+});
+
+test('multiplatform CEF sync, ARM64 flag guards & CI vulnerability scan workflows', () => {
+  const cmakeTxt = fs.readFileSync(path.resolve('native/kinesis-cef/CMakeLists.txt'), 'utf8');
+  const ciYml = fs.readFileSync(path.resolve('.github/workflows/ci.yml'), 'utf8');
+  const syncYml = fs.readFileSync(path.resolve('.github/workflows/cef-sync.yml'), 'utf8');
+  const dependabotYml = fs.readFileSync(path.resolve('.github/dependabot.yml'), 'utf8');
+  const syncScript = fs.readFileSync(path.resolve('scripts/sync-cef-version.mjs'), 'utf8');
+
+  // CMake strips x86-64 flags across all CEF compiler/linker variables on non-x86_64
+  assert.ok(cmakeTxt.includes('CEF_C_COMPILER_FLAGS'));
+  assert.ok(cmakeTxt.includes('CEF_CXX_COMPILER_FLAGS'));
+  assert.ok(cmakeTxt.includes('CEF_EXE_LINKER_FLAGS'));
+  assert.ok(cmakeTxt.includes('list(REMOVE_ITEM ${_flag_var} -m64 -march=x86-64 -mtune=generic)'));
+
+  // Zero unguarded -m64 flags inside build scripts
+  for (const script of ['scripts/build-cef.mjs', 'scripts/build-cef-win.mjs', 'scripts/build-cef-linux.mjs']) {
+    assert.equal(fs.readFileSync(path.resolve(script), 'utf8').includes('-m64'), false, `${script} must not pass -m64`);
+  }
+
+  // CI, weekly CEF sync, and Dependabot cover Linux arm64, Windows arm64, and macOS Apple Silicon
+  for (const yml of [ciYml, syncYml]) {
+    assert.ok(yml.includes('ubuntu-24.04-arm'));
+    assert.ok(yml.includes('windows-latest'));
+    assert.ok(yml.includes('arch: arm64'));
+    assert.ok(yml.includes('macos-15'));
+  }
+  assert.ok(ciYml.includes('npm audit --omit=dev --audit-level=critical'));
+  assert.ok(ciYml.includes('cron:'));
+  assert.ok(syncYml.includes('scripts/sync-cef-version.mjs'));
+  assert.ok(syncYml.includes('cron:'));
+  assert.ok(dependabotYml.includes('package-ecosystem: "npm"'));
+  assert.ok(dependabotYml.includes('package-ecosystem: "github-actions"'));
+  assert.ok(syncScript.includes('macosarm64'));
+  assert.ok(syncScript.includes('windowsarm64'));
+  assert.ok(syncScript.includes('linuxarm64'));
+  assert.ok(syncScript.includes('.gitmodules'));
+});
+
+test('WhatsApp full-width desktop multi-view layout across macOS, Windows, and Linux', () => {
+  const sharedH = fs.readFileSync(path.resolve('native/kinesis-cef/kinesis_shared.h'), 'utf8');
+  const mainMm = fs.readFileSync(path.resolve('native/kinesis-cef/main.mm'), 'utf8');
+  const crossCc = fs.readFileSync(path.resolve('native/kinesis-cef/kinesis_main_cross.cc'), 'utf8');
+  const waHeader = fs.readFileSync(path.resolve('src/renderer/components/WhatsAppHeader.tsx'), 'utf8');
+  const daemonTs = fs.readFileSync(path.resolve('src/host/engine-daemon.ts'), 'utf8');
+  const ipcTs = fs.readFileSync(path.resolve('src/shared/ipc.ts'), 'utf8');
+  const typesTs = fs.readFileSync(path.resolve('src/shared/types.ts'), 'utf8');
+
+  // Shared cross-platform geometry fills full width below the 34px pinned header
+  assert.ok(sharedH.includes('kWhatsAppHeaderHeight = 34'));
+  assert.equal(sharedH.includes('kWhatsAppSidebarWidth'), false);
+  assert.equal(sharedH.includes('kWhatsAppExpandedMaxWidth'), false);
+  assert.ok(sharedH.includes('ComputeWhatsAppLayout('));
+  assert.ok(sharedH.includes('return {availLeft, availTop + headerH, safeW, bodyH, headerH};'));
+  assert.ok(mainMm.includes('ComputeWhatsAppLayout('));
+  assert.equal(mainMm.includes('whatsAppExpanded'), false);
+  assert.equal(mainMm.includes('whatsAppWidth'), false);
+  assert.ok(crossCc.includes('ComputeWhatsAppLayout('));
+  assert.equal(crossCc.includes('whatsAppExpanded'), false);
+  assert.equal(crossCc.includes('whatsAppWidth'), false);
+
+  // Header & IPC strip mobile frame wrapper and toggle controls completely
+  assert.ok(waHeader.includes('WHATSAPP_HEADER_HEIGHT = 34'));
+  assert.ok(waHeader.includes('aria-label="WhatsApp desktop workspace"'));
+  assert.equal(waHeader.includes('WHATSAPP_MOBILE_WIDTH'), false);
+  assert.equal(waHeader.includes('WHATSAPP_EXPANDED_MAX_WIDTH'), false);
+  assert.equal(waHeader.includes('onToggleExpand'), false);
+  assert.equal(waHeader.includes('Smartphone'), false);
+  assert.equal(waHeader.includes('mobile frame'), false);
+  assert.equal(ipcTs.includes('WHATSAPP_TOGGLE_EXPAND'), false);
+  assert.equal(ipcTs.includes('toggleExpand'), false);
+  assert.equal(typesTs.includes('panelWidth'), false);
+
+  // Full-width desktop layout CSS avoids horizontal scrollbars and keeps native colors
+  const layoutCss = buildWhatsAppLayoutCss();
+  assert.ok(layoutCss.includes('max-width: none !important'));
+  assert.ok(layoutCss.includes('overflow-x: hidden !important'));
+  assert.ok(layoutCss.includes('min-width: 0 !important'));
+  assert.equal(layoutCss.includes('color-scheme'), false);
+  assert.equal(layoutCss.includes('background-color'), false);
+
+  assert.ok(daemonTs.includes("if (tabId === '__whatsapp__')"));
+  assert.ok(daemonTs.includes('buildWhatsAppLayoutCss()'));
+  assert.equal(daemonTs.includes('whatsapp.toggleExpand'), false);
 });

@@ -1,80 +1,88 @@
 import React from 'react';
-import { Maximize2, Minimize2, RotateCw, X } from 'lucide-react';
+import { RotateCw, X } from 'lucide-react';
 import type { WhatsAppState } from '@shared/types';
 import { WhatsAppIcon } from './MonoIcons';
 
+export const WHATSAPP_HEADER_HEIGHT = 34;
+
 interface WhatsAppHeaderProps {
   whatsapp: WhatsAppState;
-  onToggleExpand: () => void;
   onReload: () => void;
   onClose: () => void;
 }
 
 /**
- * Fixed 34px OLED header bar rendered directly above the persistent WhatsApp
- * Embedded sidebar header for the isolated WhatsApp Web CEF view, providing a full-window expansion toggle, reload, and hide controls.
+ * Pinned 34px solid header bar for the full-width desktop WhatsApp Web CEF view.
+ * Geometry matches `ComputeWhatsAppLayout()` in `native/kinesis-cef/kinesis_shared.h`
+ * identically across macOS, Windows, and Linux so the conversation list and chat panes
+ * fill the entire workspace side-by-side without horizontal scrollbars.
  */
 export const WhatsAppHeader: React.FC<WhatsAppHeaderProps> = ({
   whatsapp,
-  onToggleExpand,
   onReload,
   onClose,
 }) => {
   return (
     <div
-      className="kinesis-frosted absolute top-0 left-0 z-[35] flex h-[2.125rem] items-center justify-between border-b px-2.5 select-none"
+      aria-label="WhatsApp desktop workspace"
+      className="absolute inset-0 z-[45] flex h-full w-full flex-col"
       style={{
-        width: whatsapp.expanded ? '100%' : `${Math.max(300, whatsapp.panelWidth || 356)}px`,
-        borderColor: 'var(--glass-border-color)',
-        borderRight: whatsapp.expanded ? 'none' : '1px solid var(--glass-border-color)',
-        color: 'var(--text-primary)',
+        backgroundColor: 'var(--bg-primary)',
       }}
     >
-      <div className="flex min-w-0 items-center gap-2">
-        <WhatsAppIcon className="h-3.5 w-3.5 shrink-0" />
-        <span className="truncate text-[11px] font-semibold tracking-tight">WhatsApp</span>
-        <span
-          className="font-mono text-[9.5px] uppercase"
-          style={{ color: 'var(--text-muted)' }}
-        >
-          {whatsapp.loading ? 'loading' : whatsapp.expanded ? 'full view' : 'sidebar'}
-        </span>
-      </div>
-
-      <div className="flex shrink-0 items-center gap-0.5">
-        <button
-          type="button"
-          onClick={onToggleExpand}
-          title={whatsapp.expanded ? 'Collapse to sidebar' : 'Expand to full window'}
-          aria-label={whatsapp.expanded ? 'Collapse WhatsApp to sidebar' : 'Expand WhatsApp to full window'}
-          data-active={whatsapp.expanded ? 'true' : 'false'}
-          className="k-nav-btn"
-        >
-          {whatsapp.expanded ? (
-            <Minimize2 className="h-3.5 w-3.5" />
-          ) : (
-            <Maximize2 className="h-3.5 w-3.5" />
+      <header
+        className="flex h-[34px] w-full shrink-0 items-center justify-between border-b px-3 select-none"
+        style={{
+          height: `${WHATSAPP_HEADER_HEIGHT}px`,
+          backgroundColor: 'var(--bg-elevated)',
+          borderColor: 'var(--border-subtle)',
+          color: 'var(--text-primary)',
+        }}
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <WhatsAppIcon className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate text-[0.6875rem] font-semibold tracking-tight">
+            WhatsApp
+          </span>
+          {whatsapp.loading && (
+            <span
+              className="inline-flex shrink-0 items-center rounded-full border px-1.5 py-0.5 font-mono text-[0.5625rem] uppercase"
+              style={{
+                borderColor: 'var(--border-subtle)',
+                backgroundColor: 'var(--bg-surface)',
+                color: 'var(--k-accent)',
+              }}
+              title="Loading WhatsApp Web"
+            >
+              loading
+            </span>
           )}
-        </button>
-        <button
-          type="button"
-          onClick={onReload}
-          title="Reload WhatsApp Web"
-          aria-label="Reload WhatsApp Web"
-          className="k-nav-btn"
-        >
-          <RotateCw className="h-3.5 w-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={onClose}
-          title="Hide WhatsApp panel (keeps session alive)"
-          aria-label="Hide WhatsApp panel"
-          className="k-nav-btn"
-        >
-          <X className="h-3.5 w-3.5" />
-        </button>
-      </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-0.5">
+          <button
+            type="button"
+            onClick={onReload}
+            title="Reload WhatsApp Web"
+            aria-label="Reload WhatsApp Web"
+            className="k-nav-btn"
+          >
+            <RotateCw className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            title="Hide WhatsApp (keeps session alive)"
+            aria-label="Hide WhatsApp"
+            className="k-nav-btn"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </header>
+
+      {/* Native OS CEF WhatsApp child view occupies the full lower slot (top + 34px). */}
+      <div className="min-h-0 w-full flex-1" aria-hidden="true" />
     </div>
   );
 };

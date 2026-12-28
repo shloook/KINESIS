@@ -5,6 +5,7 @@ export type InternalRoute =
   | 'memory'
   | 'bookmarks'
   | 'history'
+  | 'downloads'
   | 'plugins'
   | 'privacy'
   | 'settings';
@@ -202,6 +203,14 @@ export interface WallpaperPreset {
   id: string;
   name: string;
   css: string;
+  /** Optional relative path to a bundled photo under public/wallpapers/. */
+  imageUrl?: string;
+  description?: string;
+  /** Derived adaptive theme applied automatically when this preset is selected. */
+  themeId?: string;
+  mode?: 'dark' | 'light';
+  accentColor?: string;
+  recommendedDimOpacity?: number;
 }
 
 export interface WallpaperSettings {
@@ -222,6 +231,7 @@ export interface BrowserSettings {
   showWorkspaceRail: boolean;
   omniboxHistoryBookmarksEnabled: boolean;
   activeThemeId: string;
+  themeOverrides?: import('./appearanceConfig').AppearanceThemeOverrides;
   homepage: string;
   restoreSession: boolean;
   hardwareAcceleration: boolean;
@@ -259,8 +269,6 @@ export interface FindInPageState {
 
 export interface WhatsAppState {
   open: boolean;
-  expanded: boolean;
-  panelWidth: number;
   loading: boolean;
   unreadCount: number;
   partition: string;

@@ -8,6 +8,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
 const outCore = path.join(rootDir, 'dist-host', 'core.test.cjs');
 const outEngine = path.join(rootDir, 'dist-host', 'memory-graph.test.cjs');
+const outUi = path.join(rootDir, 'dist-host', 'downloads-ui.test.cjs');
 
 fs.mkdirSync(path.dirname(outCore), { recursive: true });
 
@@ -16,6 +17,7 @@ const shared = {
   platform: 'node',
   target: 'node22',
   format: 'cjs',
+  jsx: 'automatic',
   external: ['node:sqlite', '@cliqz/adblocker'],
   alias: {
     '@shared': path.join(rootDir, 'src/shared'),
@@ -39,9 +41,14 @@ await Promise.all([
     entryPoints: [path.join(rootDir, 'src/engine/__tests__/memory-graph.test.ts')],
     outfile: outEngine,
   }),
+  esbuild.build({
+    ...shared,
+    entryPoints: [path.join(rootDir, 'src/renderer/__tests__/downloads.test.tsx')],
+    outfile: outUi,
+  }),
 ]);
 
-const proc = spawn(process.execPath, ['--test', outCore, outEngine], { stdio: 'inherit' });
+const proc = spawn(process.execPath, ['--test', outCore, outEngine, outUi], { stdio: 'inherit' });
 proc.on('exit', (code) => {
   process.exit(code ?? 1);
 });

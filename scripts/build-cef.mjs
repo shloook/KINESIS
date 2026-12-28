@@ -189,6 +189,10 @@ const iconSrc = path.join(rootDir, 'build', 'icon.png');
 if (fs.existsSync(iconSrc)) {
   fs.copyFileSync(iconSrc, path.join(resourcesDir, 'icon.png'));
 }
+const icnsSrc = path.join(rootDir, 'build', 'Kinesis.icns');
+if (fs.existsSync(icnsSrc)) {
+  fs.copyFileSync(icnsSrc, path.join(resourcesDir, 'Kinesis.icns'));
+}
 
 // Optional: bundle pinned Node.js binary inside Contents/Resources/bin/node
 execFileSync(
@@ -215,6 +219,8 @@ fs.writeFileSync(
   <key>CFBundleShortVersionString</key>
   <string>2.0.0</string>
   <key>CFBundleExecutable</key>
+  <string>Kinesis</string>
+  <key>CFBundleIconFile</key>
   <string>Kinesis</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>

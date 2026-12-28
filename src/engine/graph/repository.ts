@@ -702,18 +702,27 @@ export class GraphRepository {
     }
   }
 
-  pruneExpired(ttlDays: number, minWeightToRetain: number, now: number = Date.now()): PruneResult {
+  pruneExpired(
+    ttlDays: number,
+    minWeightToRetain: number,
+    now: number = Date.now(),
+    enforceTtlStrictly: boolean = false
+  ): PruneResult {
     const cutoff = now - ttlDays * 24 * 60 * 60 * 1000;
     const edgesBefore = Number(
       (this.db.prepare('SELECT COUNT(*) AS c FROM edges').get() as { c: number }).c
     );
-    // Re-evaluate time-decayed weight relative to `now` so nodes that aged past TTL drop cleanly.
+    // Re-evaluate time-decayed weight relative to `now`, or prune strictly by TTL timestamp.
     const oldRows = this.db
       .prepare('SELECT id, metadata_json, last_seen_at FROM nodes WHERE pinned = 0 AND last_seen_at < ?')
       .all(cutoff) as unknown as Array<{ id: string; metadata_json: string; last_seen_at: number }>;
 
     const candidates: string[] = [];
     for (const row of oldRows) {
+      if (enforceTtlStrictly) {
+        candidates.push(row.id);
+        continue;
+      }
       const meta = safeParseJson<NodeMetadata>(row.metadata_json, {
         visitCount: 1,
         firstSeen: row.last_seen_at,

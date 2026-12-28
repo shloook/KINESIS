@@ -3,10 +3,12 @@ import {
   Check,
   Code2,
   FolderOpen,
+  Moon,
   Palette,
   Play,
   Plus,
   Puzzle,
+  Sun,
   Trash2,
 } from 'lucide-react';
 import type { PluginManifest } from '@shared/types';
@@ -361,8 +363,19 @@ export const PluginsView: React.FC<PluginsViewProps> = ({ plugins, sdkPlugins, a
                       <div className="text-sm font-semibold" style={{ color: 'var(--k-text-primary)' }}>
                         {theme.name}
                       </div>
-                      <div className="text-[11px]" style={{ color: 'var(--k-text-muted)' }}>
-                        {theme.mode.toUpperCase()} · by {theme.author}
+                      <div className="flex items-center gap-1.5 text-[11px]" style={{ color: 'var(--k-text-muted)' }}>
+                        <span
+                          className="inline-flex items-center"
+                          aria-label={theme.mode === 'light' ? 'Light theme' : 'Dark theme'}
+                          title={theme.mode === 'light' ? 'Light theme' : 'Dark theme'}
+                        >
+                          {theme.mode === 'light' ? (
+                            <Sun className="h-3 w-3" aria-hidden="true" />
+                          ) : (
+                            <Moon className="h-3 w-3" aria-hidden="true" />
+                          )}
+                        </span>
+                        <span>by {theme.author}</span>
                       </div>
                     </div>
                   </div>

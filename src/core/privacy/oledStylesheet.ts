@@ -90,15 +90,33 @@ export function buildWhatsAppThemeCss(theme: ThemeBroadcastPayload = DEFAULT_THE
 }
 
 /**
- * Pure non-visual layout containment for the embedded WhatsApp sidebar panel.
- * Does NOT force dark mode, invert colors, or override WhatsApp Web's native theme.
+ * Pure non-visual full-width desktop layout containment for the embedded WhatsApp Web view.
+ * Keeps the conversation list and active chat pane side-by-side without horizontal scrollbars,
+ * and does NOT force dark mode, invert colors, or override WhatsApp Web's native theme.
  */
 export function buildWhatsAppLayoutCss(): string {
   return `
     html, body, #app, .app-wrapper-web {
+      width: 100% !important;
+      height: 100% !important;
       min-width: 0 !important;
       max-width: 100% !important;
+      margin: 0 !important;
       overflow-x: hidden !important;
+      box-sizing: border-box !important;
+    }
+    .app-wrapper-web .two, .app-wrapper-web .three {
+      width: 100% !important;
+      height: 100% !important;
+      min-width: 0 !important;
+      max-width: none !important;
+      margin: 0 !important;
+      top: 0 !important;
+      box-sizing: border-box !important;
+    }
+    .app-wrapper-web .two > *, .app-wrapper-web .three > * {
+      min-width: 0 !important;
+      box-sizing: border-box !important;
     }
   `;
 }

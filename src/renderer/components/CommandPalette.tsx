@@ -6,13 +6,14 @@ import {
   Command,
   Copy,
   Crosshair,
+  Download,
   FileText,
   Globe,
   Image as ImageIcon,
   Layers,
   MessageCircle,
+  Moon,
   Network,
-  Palette,
   Pin,
   Plus,
   Printer,
@@ -21,6 +22,7 @@ import {
   Search,
   Settings,
   Shield,
+  Sun,
   Terminal,
   Trash2,
   UserCheck,
@@ -249,8 +251,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       {
         id: 'toggle-whatsapp',
         group: 'Sidebar',
-        title: snapshot.whatsapp.open ? 'Hide WhatsApp Sidebar Panel' : 'Open WhatsApp Sidebar Panel',
-        subtitle: 'Persistent isolated session (persist:kinesis-whatsapp)',
+        title: snapshot.whatsapp.open ? 'Hide WhatsApp' : 'Open WhatsApp',
+        subtitle: 'Persistent isolated desktop session (persist:kinesis-whatsapp)',
         icon: <MessageCircle className="h-4 w-4" style={{ color: 'var(--sage)' }} />,
         run: () => void kinesisService.whatsapp.toggle(),
       },
@@ -328,6 +330,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         shortcut: '⌘H',
         icon: <Clock className="h-4 w-4" />,
         run: () => void kinesisService.tabs.navigate(activeTab.id, INTERNAL_ROUTES.history.url),
+      },
+      {
+        id: 'open-downloads',
+        group: 'Hub',
+        title: 'Open Downloads',
+        subtitle: `${snapshot.downloads.length} local download${snapshot.downloads.length === 1 ? '' : 's'}`,
+        icon: <Download className="h-4 w-4" />,
+        run: () => void kinesisService.tabs.navigate(activeTab.id, INTERNAL_ROUTES.downloads.url),
       },
       {
         id: 'open-settings',
@@ -412,8 +422,21 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           id: `theme-${plugin.theme.id}`,
           group: 'Themes',
           title: `Theme: ${plugin.theme.name}`,
-          subtitle: `${plugin.theme.mode.toUpperCase()} · by ${plugin.author}`,
-          icon: <Palette className="h-4 w-4" style={{ color: plugin.theme.accent }} />,
+          subtitle: `by ${plugin.author}`,
+          icon:
+            plugin.theme.mode === 'light' ? (
+              <Sun
+                className="h-4 w-4"
+                style={{ color: plugin.theme.accent }}
+                aria-label="Light theme"
+              />
+            ) : (
+              <Moon
+                className="h-4 w-4"
+                style={{ color: plugin.theme.accent }}
+                aria-label="Dark theme"
+              />
+            ),
           run: () => void kinesisService.plugins.setTheme(plugin.theme!.id),
         });
       }

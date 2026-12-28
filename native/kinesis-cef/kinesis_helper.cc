@@ -37,9 +37,12 @@ class KinesisV8Handler : public CefV8Handler {
     if (arguments.size() >= 1 && arguments[0]->IsString()) {
       auto msg = CefProcessMessage::Create(msgName_);
       msg->GetArgumentList()->SetString(0, arguments[0]->GetStringValue());
-      auto frame = CefV8Context::GetCurrentContext()->GetFrame();
-      if (frame) {
-        frame->SendProcessMessage(PID_BROWSER, msg);
+      auto ctx = CefV8Context::GetCurrentContext();
+      if (ctx) {
+        auto frame = ctx->GetFrame();
+        if (frame) {
+          frame->SendProcessMessage(PID_BROWSER, msg);
+        }
       }
       retval = CefV8Value::CreateBool(true);
       return true;

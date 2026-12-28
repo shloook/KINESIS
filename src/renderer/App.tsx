@@ -17,7 +17,7 @@ import { BookmarkBar } from './components/BookmarkBar';
 import { WorkspaceRail } from './components/WorkspaceRail';
 import { FindBar } from './components/FindBar';
 import { CommandPalette } from './components/CommandPalette';
-import { ShieldPopover } from './components/ShieldPopover';
+import { ShieldPopover, type ShieldPopoverPlacement } from './components/ShieldPopover';
 import { DownloadsPopover } from './components/DownloadsPopover';
 import { DevConsoleDrawer } from './components/DevConsoleDrawer';
 import { WorkspaceModal } from './components/WorkspaceModal';
@@ -38,6 +38,9 @@ const BookmarksView = lazy(() =>
 );
 const HistoryView = lazy(() =>
   import('./views/HistoryView').then((m) => ({ default: m.HistoryView }))
+);
+const DownloadsView = lazy(() =>
+  import('./views/DownloadsView').then((m) => ({ default: m.DownloadsView }))
 );
 const PluginsView = lazy(() =>
   import('./views/PluginsView').then((m) => ({ default: m.PluginsView }))
@@ -65,6 +68,23 @@ const ViewFallback: React.FC = () => (
 export const App: React.FC = () => {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shieldOpen, setShieldOpen] = useState(false);
+  const [shieldAnchor, setShieldAnchor] = useState<{
+    el: HTMLElement;
+    placement: ShieldPopoverPlacement;
+  } | null>(null);
+  const toggleShieldPopover = useCallback(
+    (anchorEl: HTMLElement, placement: ShieldPopoverPlacement) => {
+      setDownloadsOpen(false);
+      if (shieldOpen && shieldAnchor?.el === anchorEl) {
+        setShieldOpen(false);
+        setShieldAnchor(null);
+      } else {
+        setShieldAnchor({ el: anchorEl, placement });
+        setShieldOpen(true);
+      }
+    },
+    [shieldOpen, shieldAnchor]
+  );
   const [downloadsOpen, setDownloadsOpen] = useState(false);
   const [workspaceModalOpen, setWorkspaceModalOpen] = useState(false);
   const [printOpen, setPrintOpen] = useState(false);
@@ -191,9 +211,29 @@ export const App: React.FC = () => {
 
   const { theme: activeTheme, allThemes, selectThemePreset } = useTheme(
     snapshot?.settings.activeThemeId,
-    snapshot?.plugins
+    snapshot?.plugins,
+    snapshot?.settings.themeOverrides
   );
   const wallpaperState = useWallpaper(snapshot?.settings.wallpaper);
+  const handleSelectWallpaperPreset = useCallback(
+    (presetId: string) => {
+      const preset = WALLPAPER_PRESETS.find((p) => p.id === presetId);
+      if (!preset) return;
+      wallpaperState.update({
+        source: preset.id,
+        enabled: true,
+        mode: 'gradient',
+        presetId: preset.id,
+        ...(preset.recommendedDimOpacity !== undefined
+          ? { dimOpacity: preset.recommendedDimOpacity }
+          : {}),
+      });
+      if (preset.themeId) {
+        selectThemePreset(preset.themeId);
+      }
+    },
+    [wallpaperState.update, selectThemePreset]
+  );
   const { engines: searchEngines, activeEngine: activeSearchEngine } = useSearchEngines(
     snapshot?.searchEngines,
     snapshot?.settings.searchEngine
@@ -373,7 +413,19 @@ export const App: React.FC = () => {
           }}
         />
       )}
-      {hasWallpaper && wp.mode === 'gradient' && (
+      {hasWallpaper && wp.mode === 'gradient' && wpPreset.imageUrl && (
+        <img
+          src={wpPreset.imageUrl}
+          alt=""
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-0 h-full w-full object-cover select-none"
+          style={{
+            filter: wp.blurPx > 0 ? `blur(${wp.blurPx}px)` : 'none',
+            transform: wp.blurPx > 0 ? 'scale(1.06)' : 'none',
+          }}
+        />
+      )}
+      {hasWallpaper && wp.mode === 'gradient' && !wpPreset.imageUrl && (
         <div
           aria-hidden="true"
           className="pointer-events-none fixed inset-0 z-0"
@@ -429,6 +481,7 @@ export const App: React.FC = () => {
             onCreateClick={() => setWorkspaceModalOpen(true)}
             onToggleWhatsApp={() => void kinesisService.whatsapp.toggle()}
             onOpenSettings={navigateActive}
+            onToggleShieldPopover={(el) => toggleShieldPopover(el, 'sidebar-right')}
           />
         )}
 
@@ -473,10 +526,7 @@ export const App: React.FC = () => {
                   favicon: activeTab.favicon,
                 });
             }}
-            onToggleShieldPopover={() => {
-              setDownloadsOpen(false);
-              setShieldOpen((v) => !v);
-            }}
+            onToggleShieldPopover={(el) => toggleShieldPopover(el, 'below-end')}
             onToggleDownloadsPopover={() => {
               setShieldOpen(false);
               setDownloadsOpen((v) => !v);
@@ -515,7 +565,6 @@ export const App: React.FC = () => {
             {snapshot.whatsapp.open && (
               <WhatsAppHeader
                 whatsapp={snapshot.whatsapp}
-                onToggleExpand={() => void kinesisService.whatsapp.toggleExpand()}
                 onReload={() => void kinesisService.whatsapp.reload()}
                 onClose={() => void kinesisService.whatsapp.toggle()}
               />
@@ -533,6 +582,9 @@ export const App: React.FC = () => {
                     searchEngines={searchEngines}
                     activeSearchEngine={activeSearchEngine}
                     hasWallpaper={hasWallpaper}
+                    wallpaper={wallpaperState.wallpaper}
+                    onSelectWallpaperPreset={handleSelectWallpaperPreset}
+                    onUpdateWallpaper={wallpaperState.update}
                     onNavigate={navigateActive}
                     onOpenCommandPalette={() => setPaletteOpen(true)}
                     voice={voice}
@@ -564,6 +616,9 @@ export const App: React.FC = () => {
                     onNavigate={navigateActive}
                   />
                 )}
+                {internalRoute === 'downloads' && (
+                  <DownloadsView downloads={snapshot.downloads} />
+                )}
                 {internalRoute === 'plugins' && (
                   <PluginsView
                     plugins={snapshot.plugins}
@@ -586,6 +641,7 @@ export const App: React.FC = () => {
                     wallpaperImageSrc={wpImageSrc}
                     hasWallpaper={hasWallpaper}
                     onUpdateWallpaper={wallpaperState.update}
+                    onSelectWallpaperPreset={handleSelectWallpaperPreset}
                     onPickNativeWallpaper={wallpaperState.pickNativeImage}
                     onUploadWallpaperFile={wallpaperState.uploadFile}
                     onClearWallpaperImage={wallpaperState.clearCustomImage}
@@ -657,13 +713,26 @@ export const App: React.FC = () => {
         <ShieldPopover
           shield={snapshot.shield}
           activeTab={activeTab}
-          onClose={() => setShieldOpen(false)}
+          anchorEl={shieldAnchor?.el ?? null}
+          placement={shieldAnchor?.placement ?? 'sidebar-right'}
+          layoutKey={`${snapshot.settings.showWorkspaceRail}-${snapshot.settings.tabLayout}-${snapshot.whatsapp.open}`}
+          onClose={() => {
+            setShieldOpen(false);
+            setShieldAnchor(null);
+          }}
           onOpenDashboard={navigateActive}
         />
       )}
 
       {downloadsOpen && (
-        <DownloadsPopover downloads={snapshot.downloads} onClose={() => setDownloadsOpen(false)} />
+        <DownloadsPopover
+          downloads={snapshot.downloads}
+          onClose={() => setDownloadsOpen(false)}
+          onOpenDownloadsPage={() => {
+            setDownloadsOpen(false);
+            navigateActive(INTERNAL_ROUTES.downloads.url);
+          }}
+        />
       )}
 
       {workspaceModalOpen && <WorkspaceModal onClose={() => setWorkspaceModalOpen(false)} />}

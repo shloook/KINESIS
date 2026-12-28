@@ -36,6 +36,7 @@ export const BookmarkBar: React.FC<BookmarkBarProps> = ({ bookmarks, onNavigate,
       <BarShortcut label="Memory" icon={<NavBrandIcon kind="memory" className="h-3.5 w-3.5" />} onClick={() => onOpenRoute(INTERNAL_ROUTES.memory.url)} />
       <BarShortcut label="Saved" icon={<NavBrandIcon kind="saved" className="h-3.5 w-3.5" />} onClick={() => onOpenRoute(INTERNAL_ROUTES.bookmarks.url)} />
       <BarShortcut label="History" icon={<NavBrandIcon kind="history" className="h-3.5 w-3.5" />} onClick={() => onOpenRoute(INTERNAL_ROUTES.history.url)} />
+      <BarShortcut label="Downloads" icon={<NavBrandIcon kind="downloads" className="h-3.5 w-3.5" />} onClick={() => onOpenRoute(INTERNAL_ROUTES.downloads.url)} />
       <BarShortcut label="Shield" icon={<NavBrandIcon kind="shield" className="h-3.5 w-3.5" />} onClick={() => onOpenRoute(INTERNAL_ROUTES.privacy.url)} />
       <BarShortcut label="Hub" icon={<NavBrandIcon kind="hub" className="h-3.5 w-3.5" />} onClick={() => onOpenRoute(INTERNAL_ROUTES.plugins.url)} />
     </div>

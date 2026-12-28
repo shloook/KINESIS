@@ -1,14 +1,19 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowUpRight,
+  Check,
   ChevronDown,
   Command,
+  Image as ImageIcon,
   Lock,
+  Moon,
   Search,
+  Sun,
   Terminal,
 } from 'lucide-react';
-import type { Bookmark, HistoryEntry, Workspace } from '@shared/types';
+import type { Bookmark, HistoryEntry, WallpaperSettings, Workspace } from '@shared/types';
 import type { SearchEngineProvider } from '@shared/search';
+import { WALLPAPER_PRESETS } from '@shared/defaults';
 import { INTERNAL_ROUTES } from '@shared/urls';
 import { classifyOmniboxInput, resolveOmniboxTarget } from '@shared/routing/omniboxRouter';
 import type { VoiceSearchController } from '@renderer/hooks/useVoiceSearch';
@@ -26,6 +31,9 @@ interface NewTabViewProps {
   searchEngines: SearchEngineProvider[];
   activeSearchEngine: SearchEngineProvider;
   hasWallpaper?: boolean;
+  wallpaper?: WallpaperSettings;
+  onSelectWallpaperPreset?: (presetId: string) => void;
+  onUpdateWallpaper?: (patch: Partial<WallpaperSettings>) => void;
   onNavigate: (url: string) => void;
   onOpenCommandPalette: () => void;
   voice: VoiceSearchController;
@@ -40,6 +48,9 @@ export const NewTabView: React.FC<NewTabViewProps> = ({
   searchEngines,
   activeSearchEngine,
   hasWallpaper = false,
+  wallpaper,
+  onSelectWallpaperPreset,
+  onUpdateWallpaper,
   onNavigate,
   onOpenCommandPalette,
   voice,
@@ -47,14 +58,35 @@ export const NewTabView: React.FC<NewTabViewProps> = ({
 }) => {
   const [query, setQuery] = useState('');
   const [providerMenuOpen, setProviderMenuOpen] = useState(false);
+  const [wallpaperMenuOpen, setWallpaperMenuOpen] = useState(false);
+  const wallpaperMenuRef = useRef<HTMLDivElement>(null);
   const [now, setNow] = useState(() => new Date());
   const glow = useHoverGlow<HTMLButtonElement>();
-  const { online, shortcuts } = useQuickAccess(bookmarks, 6);
+  const { shortcuts } = useQuickAccess(bookmarks, 6);
+  const photoPresets = WALLPAPER_PRESETS.filter((p) => Boolean(p.imageUrl));
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 30000);
     return () => window.clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    if (!wallpaperMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (wallpaperMenuRef.current && !wallpaperMenuRef.current.contains(e.target as Node)) {
+        setWallpaperMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setWallpaperMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [wallpaperMenuOpen]);
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -200,53 +232,40 @@ export const NewTabView: React.FC<NewTabViewProps> = ({
           )}
         </form>
 
-        {/* Dynamic Quick Access Grid (live shortcuts when online, contrast-adaptive over wallpaper) */}
+        {/* Quick Access Grid (transparent icon-only shortcuts over wallpaper) */}
         <div>
           <div className="mb-3 flex items-center justify-between px-0.5">
-            <div className="flex items-center gap-2">
-              <span
-                className="text-[0.65625rem] font-semibold tracking-[0.12em] uppercase"
-                style={{ color: hasWallpaper ? 'var(--text-primary)' : 'var(--text-muted)' }}
-              >
-                Quick Access
-              </span>
-              <span
-                className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[0.5625rem] font-semibold uppercase"
-                style={{
-                  borderColor: online ? 'var(--sage-border)' : 'var(--border-subtle)',
-                  backgroundColor: hasWallpaper ? 'var(--bg-elevated)' : 'transparent',
-                  color: online ? 'var(--k-success-ink)' : 'var(--text-muted)',
-                }}
-              >
-                <span
-                  className="h-1.5 w-1.5 rounded-full"
-                  style={{ backgroundColor: online ? 'var(--k-success)' : 'var(--text-muted)' }}
-                />
-                {online ? 'Live' : 'Offline'}
-              </span>
-            </div>
+            <span
+              className="text-[0.65625rem] font-semibold tracking-[0.12em] uppercase"
+              style={{ color: hasWallpaper ? 'var(--fg-primary)' : 'var(--text-muted)' }}
+            >
+              Quick Access
+            </span>
             <button
               type="button"
               onClick={() => onNavigate(INTERNAL_ROUTES.bookmarks.url)}
               className="flex items-center gap-0.5 rounded-full px-2.5 py-0.5 text-[0.65625rem] font-medium transition-colors hover:bg-[var(--bg-surface)]"
-              style={{ color: hasWallpaper ? 'var(--text-primary)' : 'var(--text-secondary)' }}
+              style={{
+                color: hasWallpaper ? 'var(--fg-primary)' : 'var(--text-secondary)',
+                backgroundColor: hasWallpaper ? 'var(--bg-elevated)' : 'transparent',
+              }}
             >
               Bookmarks
               <ArrowUpRight className="h-3 w-3" />
             </button>
           </div>
 
-          <div className="flex flex-wrap items-start justify-center gap-4 sm:grid sm:grid-cols-6 sm:justify-items-center">
+          <div className="flex flex-wrap items-center justify-center gap-4 sm:grid sm:grid-cols-6 sm:justify-items-center">
             {shortcuts.map((item) => (
               <button
                 key={item.id}
                 type="button"
+                aria-label={item.title}
+                title={item.title}
                 onClick={() => onNavigate(item.url)}
                 onPointerMove={glow.onPointerMove}
-                className="k-hover-radial group flex w-[5rem] flex-col items-center gap-1.5 rounded-[var(--radius-panel)] p-2 text-center transition-colors duration-[200ms] ease-[var(--ease-kinesis)] hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ws-accent)]"
-                style={{
-                  backgroundColor: hasWallpaper ? 'var(--surface-elevated)' : 'transparent',
-                }}
+                className="k-hover-radial group flex w-[5rem] items-center justify-center rounded-[var(--radius-panel)] p-2 transition-colors duration-[200ms] ease-[var(--ease-kinesis)] hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ws-accent)]"
+                style={{ backgroundColor: 'transparent' }}
               >
                 <SiteLineIcon
                   url={item.url}
@@ -254,20 +273,156 @@ export const NewTabView: React.FC<NewTabViewProps> = ({
                   className="h-12 w-12 shrink-0"
                   style={{ color: 'var(--fg-primary)', shapeRendering: 'geometricPrecision' }}
                 />
-                <div
-                  className="w-full truncate font-medium"
-                  style={{ fontSize: 'var(--text-xs)', color: 'var(--fg-primary)' }}
-                >
-                  {item.title}
-                </div>
               </button>
             ))}
           </div>
         </div>
       </div>
 
-      <footer className="mt-8 flex items-center gap-3 font-mono text-[0.625rem]" style={{ color: 'var(--text-muted)' }}>
+      <footer
+        className="mt-8 flex items-center gap-3 rounded-full px-3 py-1 font-mono text-[0.625rem]"
+        style={{
+          color: hasWallpaper ? 'var(--text-secondary)' : 'var(--text-muted)',
+          backgroundColor: hasWallpaper ? 'var(--bg-elevated)' : 'transparent',
+          border: hasWallpaper ? '1px solid var(--border-subtle)' : '1px solid transparent',
+        }}
+      >
         <span>Kinesis · Local-First · Zero Telemetry</span>
+        {onSelectWallpaperPreset && (
+          <div ref={wallpaperMenuRef} className="relative">
+            <button
+              type="button"
+              aria-expanded={wallpaperMenuOpen}
+              onClick={() => setWallpaperMenuOpen((v) => !v)}
+              className="flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-sans text-[0.65625rem] font-medium transition-colors hover:bg-[var(--bg-surface-hover)]"
+              style={{
+                borderColor: wallpaperMenuOpen ? 'var(--accent-primary)' : 'var(--border-strong)',
+                backgroundColor: 'var(--bg-surface)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <ImageIcon className="h-3 w-3" style={{ color: 'var(--accent-primary)' }} />
+              Wallpaper
+            </button>
+
+            {wallpaperMenuOpen && (
+              <div
+                className="kinesis-pop absolute right-0 bottom-8 z-50 w-[20rem] rounded-[var(--radius-panel)] border p-3 font-sans"
+                style={{
+                  backgroundColor: 'var(--bg-elevated)',
+                  borderColor: 'var(--border-strong)',
+                  boxShadow: 'var(--shadow-popover)',
+                }}
+              >
+                <div className="mb-2 flex items-center justify-between">
+                  <span
+                    className="text-[0.65625rem] font-semibold tracking-wider uppercase"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    Appearance &amp; Wallpaper
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {hasWallpaper && onUpdateWallpaper && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onUpdateWallpaper({ enabled: false });
+                          setWallpaperMenuOpen(false);
+                        }}
+                        className="rounded-full px-2 py-0.5 text-[0.625rem] font-medium transition-colors hover:bg-[var(--bg-surface-hover)]"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        Off
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWallpaperMenuOpen(false);
+                        onNavigate(INTERNAL_ROUTES.settings.url);
+                      }}
+                      className="rounded-full px-2 py-0.5 text-[0.625rem] font-medium transition-colors hover:bg-[var(--bg-surface-hover)]"
+                      style={{ color: 'var(--accent-primary)' }}
+                    >
+                      Settings
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  {photoPresets.map((preset) => {
+                    const active =
+                      Boolean(wallpaper?.enabled) &&
+                      wallpaper?.mode === 'gradient' &&
+                      wallpaper?.presetId === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => onSelectWallpaperPreset(preset.id)}
+                        className="isolate overflow-hidden rounded-[var(--radius-card)] border text-left transition-colors hover:border-[var(--border-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ws-accent)]"
+                        style={{
+                          borderColor: active ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                          backgroundColor: 'var(--bg-surface)',
+                        }}
+                      >
+                        <div className="relative h-12 w-full overflow-hidden">
+                          <img
+                            src={preset.imageUrl}
+                            alt={preset.description ?? preset.name}
+                            className="h-full w-full object-cover"
+                          />
+                          {preset.mode && (
+                            <span
+                              className="absolute top-1 right-1 flex h-4.5 w-4.5 items-center justify-center rounded-full"
+                              aria-label={preset.mode === 'light' ? 'Light theme' : 'Dark theme'}
+                              title={preset.mode === 'light' ? 'Light theme' : 'Dark theme'}
+                              style={{
+                                backgroundColor: preset.mode === 'light' ? '#F4F0E8' : '#141719',
+                                color: preset.mode === 'light' ? '#1E1D1A' : '#EEF0F2',
+                              }}
+                            >
+                              {preset.mode === 'light' ? (
+                                <Sun className="h-2.5 w-2.5" aria-hidden="true" />
+                              ) : (
+                                <Moon className="h-2.5 w-2.5" aria-hidden="true" />
+                              )}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center justify-between gap-1 px-2 py-1.5">
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            {preset.accentColor && (
+                              <span
+                                className="h-2 w-2 shrink-0 rounded-full"
+                                style={{ backgroundColor: preset.accentColor }}
+                                aria-hidden="true"
+                              />
+                            )}
+                            <span
+                              className="truncate text-[0.65625rem] font-medium"
+                              style={{ color: active ? 'var(--text-primary)' : 'var(--text-secondary)' }}
+                            >
+                              {preset.name}
+                            </span>
+                          </div>
+                          {active && (
+                            <Check
+                              className="h-3 w-3 shrink-0"
+                              style={{ color: 'var(--accent-primary)' }}
+                              aria-hidden="true"
+                            />
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
         <button
           type="button"
           onClick={onToggleConsole}

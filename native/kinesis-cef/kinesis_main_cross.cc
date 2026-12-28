@@ -6,7 +6,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -69,18 +71,6 @@ double GetNumber(CefRefPtr<CefDictionaryValue> dict, const char* key, double fal
   return fallback;
 }
 
-std::string JsonEncodeString(const std::string& s) {
-  auto list = CefListValue::Create();
-  list->SetString(0, s);
-  auto val = CefValue::Create();
-  val->SetList(list);
-  std::string arr = CefWriteJSON(val, JSON_WRITER_DEFAULT);
-  if (arr.size() >= 2 && arr.front() == '[' && arr.back() == ']') {
-    return arr.substr(1, arr.size() - 2);
-  }
-  return "\"\"";
-}
-
 class KinesisAlloyViewDelegate : public CefBrowserViewDelegate {
  public:
   cef_runtime_style_t GetBrowserRuntimeStyle() override { return CEF_RUNTIME_STYLE_ALLOY; }
@@ -136,6 +126,7 @@ static std::wstring Utf8ToWide(const std::string& s) {
 
 class CrossHostController : public HostBridgeCallbacks {
  public:
+  std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>>(true);
   CefRefPtr<CefWindow> window;
   CefRefPtr<CefBrowserView> shellView;
   CefRefPtr<CefBrowser> shellBrowser;
@@ -156,8 +147,6 @@ class CrossHostController : public HostBridgeCallbacks {
   bool activeTabIsInternal = true;
   bool overlayActive = false;
   bool whatsAppOpen = false;
-  bool whatsAppExpanded = false;
-  double whatsAppWidth = 356;
   LayoutInsets insets;
 
   std::string fpScript;
@@ -311,10 +300,14 @@ class CrossHostController : public HostBridgeCallbacks {
       while ((nl = pending.find('\n')) != std::string::npos) {
         std::string line = pending.substr(0, nl);
         pending.erase(0, nl + 1);
-        CefPostTask(TID_UI, base::BindOnce([](CrossHostController* self, std::string l) {
+        std::shared_ptr<std::atomic<bool>> aliveFlag = alive;
+        CefPostTask(TID_UI, base::BindOnce([](CrossHostController* self,
+                                              std::shared_ptr<std::atomic<bool>> a,
+                                              std::string l) {
+                      if (!a->load()) return;
                       self->HandleDaemonMessage(l);
                     },
-                                           this, std::move(line)));
+                                           this, aliveFlag, std::move(line)));
       }
     }
   }
@@ -394,18 +387,20 @@ class CrossHostController : public HostBridgeCallbacks {
     int bottom = std::max(0, static_cast<int>(insets.bottom));
     int w = std::max(1, wb.width - left - right);
     int h = std::max(1, wb.height - top - bottom);
+    WhatsAppLayout wa = ComputeWhatsAppLayout(left, top, w, h);
 
     for (auto& kv : tabViews) {
-      bool show = (kv.first == activeTabId) && !activeTabIsInternal && !overlayActive;
+      bool show = (kv.first == activeTabId) && !activeTabIsInternal && !overlayActive && !whatsAppOpen;
       kv.second->SetVisible(show);
-      if (show) kv.second->SetBounds(CefRect(left, top, w, h));
+      if (show) {
+        kv.second->SetBounds(CefRect(left, top, w, h));
+      }
     }
     if (whatsAppView) {
       bool showWa = whatsAppOpen && !overlayActive;
       whatsAppView->SetVisible(showWa);
       if (showWa) {
-        int waW = whatsAppExpanded ? std::max(360, wb.width - left) : static_cast<int>(whatsAppWidth);
-        whatsAppView->SetBounds(CefRect(left, top, waW, h));
+        whatsAppView->SetBounds(CefRect(wa.x, wa.y, wa.width, wa.height));
       }
     }
   }
@@ -420,7 +415,7 @@ class CrossHostController : public HostBridgeCallbacks {
     extra->SetString("bridgeJs", bridgeJs);
 
     std::string shellUrl = "http://127.0.0.1:" + std::to_string(port) + "/index.html";
-    CefRefPtr<KinesisClient> client(new KinesisClient(this, "__shell__", "personal", true));
+    CefRefPtr<KinesisClient> client(new KinesisClient(this, alive, "__shell__", "personal", true));
     shellView = CefBrowserView::CreateBrowserView(
         client, shellUrl, bsettings, extra, nullptr, new KinesisAlloyViewDelegate());
     window->AddChildView(shellView);
@@ -442,7 +437,7 @@ class CrossHostController : public HostBridgeCallbacks {
     extra->SetString("ttScript", ttScript);
 
     auto ctx = GetOrCreateWorkspaceContext(wsId);
-    CefRefPtr<KinesisClient> client(new KinesisClient(this, tabId, wsId, false));
+    CefRefPtr<KinesisClient> client(new KinesisClient(this, alive, tabId, wsId, false));
     auto view = CefBrowserView::CreateBrowserView(
         client, initialUrl, bsettings, extra, ctx, new KinesisAlloyViewDelegate());
     tabWorkspaces[tabId] = wsId;
@@ -462,7 +457,7 @@ class CrossHostController : public HostBridgeCallbacks {
     extra->SetString("ttScript", "");
 
     auto ctx = GetOrCreateWorkspaceContext("whatsapp");
-    CefRefPtr<KinesisClient> client(new KinesisClient(this, "__whatsapp__", "whatsapp", false));
+    CefRefPtr<KinesisClient> client(new KinesisClient(this, alive, "__whatsapp__", "whatsapp", false));
     whatsAppView = CefBrowserView::CreateBrowserView(
         client, "https://web.whatsapp.com", bsettings, extra, ctx, new KinesisAlloyViewDelegate());
     whatsAppView->SetVisible(whatsAppOpen);
@@ -655,8 +650,6 @@ class CrossHostController : public HostBridgeCallbacks {
       }
     } else if (cmd == "shell.setWhatsApp" && payload) {
       whatsAppOpen = payload->GetBool("open");
-      whatsAppExpanded = payload->GetBool("expanded");
-      if (payload->HasKey("panelWidth")) whatsAppWidth = GetNumber(payload, "panelWidth", 356);
       if (whatsAppOpen) EnsureWhatsAppBrowser();
       SyncTabVisibilityAndLayout();
     } else if (cmd == "shell.reloadWhatsApp") {
@@ -694,9 +687,11 @@ class CrossHostController : public HostBridgeCallbacks {
           filters.emplace_back("." + exts->GetString(i).ToString());
         }
       }
+      std::shared_ptr<std::atomic<bool>> aliveFlag = alive;
       shellBrowser->GetHost()->RunFileDialog(
           mode, title, defaultName, filters,
-          new KinesisFileDialogCallback([this, id](const std::vector<std::string>& paths) {
+          new KinesisFileDialogCallback([this, aliveFlag, id](const std::vector<std::string>& paths) {
+            if (!aliveFlag->load()) return;
             auto out = CefDictionaryValue::Create();
             out->SetString("id", id);
             auto arr = CefListValue::Create();
@@ -713,27 +708,72 @@ class CrossHostController : public HostBridgeCallbacks {
   }
 
   void Shutdown() {
+    if (!alive->exchange(false)) return;
     daemonRunning = false;
+    // Close daemon stdin first so engine-daemon receives EOF and flushes SQLite/JSON cleanly.
 #if defined(_WIN32)
+    if (childStdinWrite) { CloseHandle(childStdinWrite); childStdinWrite = nullptr; }
     if (childProcess) {
-      TerminateProcess(childProcess, 0);
+      DWORD waitRes = WaitForSingleObject(childProcess, 1500);
+      if (waitRes == WAIT_TIMEOUT) {
+        TerminateProcess(childProcess, 0);
+        WaitForSingleObject(childProcess, 500);
+      }
       CloseHandle(childProcess);
       childProcess = nullptr;
     }
-    if (childStdinWrite) { CloseHandle(childStdinWrite); childStdinWrite = nullptr; }
     if (childStdoutRead) { CloseHandle(childStdoutRead); childStdoutRead = nullptr; }
 #else
+    if (childStdinWrite >= 0) { close(childStdinWrite); childStdinWrite = -1; }
     if (childPid > 0) {
-      kill(childPid, SIGTERM);
       int status = 0;
-      waitpid(childPid, &status, WNOHANG);
+      auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
+      bool exited = false;
+      while (std::chrono::steady_clock::now() < deadline) {
+        pid_t r = waitpid(childPid, &status, WNOHANG);
+        if (r == childPid || r < 0) { exited = true; break; }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+      }
+      if (!exited) {
+        kill(childPid, SIGTERM);
+        auto termDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+        while (std::chrono::steady_clock::now() < termDeadline) {
+          pid_t r = waitpid(childPid, &status, WNOHANG);
+          if (r == childPid || r < 0) { exited = true; break; }
+          std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+      }
+      if (!exited) {
+        kill(childPid, SIGKILL);
+        waitpid(childPid, &status, 0);
+      }
       childPid = -1;
     }
-    if (childStdinWrite >= 0) { close(childStdinWrite); childStdinWrite = -1; }
     if (childStdoutRead >= 0) { close(childStdoutRead); childStdoutRead = -1; }
 #endif
     if (daemonReaderThread.joinable()) daemonReaderThread.join();
     if (staticServer) staticServer->Stop();
+
+    activeDownloads.clear();
+    for (auto& kv : tabBrowsers) {
+      if (kv.second && kv.second->GetHost()) kv.second->GetHost()->CloseBrowser(true);
+    }
+    tabBrowsers.clear();
+    tabViews.clear();
+    if (whatsAppBrowser && whatsAppBrowser->GetHost()) {
+      whatsAppBrowser->GetHost()->CloseBrowser(true);
+    }
+    whatsAppBrowser = nullptr;
+    whatsAppView = nullptr;
+    if (shellBrowser && shellBrowser->GetHost()) {
+      shellBrowser->GetHost()->CloseBrowser(true);
+    }
+    shellBrowser = nullptr;
+    shellView = nullptr;
+    workspaceContexts.clear();
+    tabWorkspaces.clear();
+    lastPdfDownloadUrl.clear();
+    window = nullptr;
   }
 
   // HostBridgeCallbacks
@@ -802,12 +842,14 @@ class CrossHostController : public HostBridgeCallbacks {
         // Lightweight CI startup verification: confirms CEF, shell view, and daemon IPC initialize.
         std::printf("KINESIS_CROSS_SMOKE_OK platform=%s\n", platform::GetPlatformName());
         std::fflush(stdout);
+        std::shared_ptr<std::atomic<bool>> aliveFlag = alive;
         CefPostDelayedTask(
             TID_UI,
-            base::BindOnce([](CrossHostController* self) {
+            base::BindOnce([](CrossHostController* self, std::shared_ptr<std::atomic<bool>> a) {
+              if (!a->load()) return;
               self->Shutdown();
               CefQuitMessageLoop();
-            }, this),
+            }, this, aliveFlag),
             1200);
       }
     } else if (tabId == "__whatsapp__") {
@@ -1104,8 +1146,22 @@ class KinesisWindowDelegate : public CefWindowDelegate {
 
 class KinesisCrossApp : public CefApp, public CefBrowserProcessHandler {
  public:
-  explicit KinesisCrossApp(CrossHostController* ctrl) : ctrl_(ctrl) {}
+  explicit KinesisCrossApp(CrossHostController* ctrl, std::string userDataDir)
+      : ctrl_(ctrl), userDataDir_(std::move(userDataDir)) {}
   CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override { return this; }
+
+  void OnBeforeCommandLineProcessing(const CefString& process_type,
+                                     CefRefPtr<CefCommandLine> command_line) override {
+    if (!process_type.empty() || !command_line) return;
+    if (IsHardwareAccelerationDisabled(userDataDir_)) {
+      command_line->AppendSwitch("disable-gpu");
+      command_line->AppendSwitch("disable-gpu-compositing");
+    }
+    for (const auto& sw : ParseGpuSwitchesFromEnv()) {
+      if (sw.second.empty()) command_line->AppendSwitch(sw.first);
+      else command_line->AppendSwitchWithValue(sw.first, sw.second);
+    }
+  }
 
   void OnContextInitialized() override {
     CefWindow::CreateTopLevelWindow(new KinesisWindowDelegate(ctrl_));
@@ -1113,12 +1169,16 @@ class KinesisCrossApp : public CefApp, public CefBrowserProcessHandler {
 
  private:
   CrossHostController* ctrl_;
+  std::string userDataDir_;
   IMPLEMENT_REFCOUNTING(KinesisCrossApp);
 };
 
 }  // namespace kinesis
 
 static int RunKinesisCrossHost(const CefMainArgs& main_args) {
+#if !defined(_WIN32)
+  std::signal(SIGPIPE, SIG_IGN);
+#endif
   kinesis::CrossHostController ctrl;
   ctrl.resourcesDir = kinesis::platform::GetResourcesDir();
   ctrl.userDataDir = kinesis::platform::GetDefaultUserDataDir();
@@ -1145,7 +1205,7 @@ static int RunKinesisCrossHost(const CefMainArgs& main_args) {
     return 1;
   }
 
-  CefRefPtr<kinesis::KinesisCrossApp> app(new kinesis::KinesisCrossApp(&ctrl));
+  CefRefPtr<kinesis::KinesisCrossApp> app(new kinesis::KinesisCrossApp(&ctrl, ctrl.userDataDir));
   CefSettings settings;
   const char* envSandbox = std::getenv("KINESIS_ENABLE_SANDBOX");
   settings.no_sandbox = !(envSandbox && std::string(envSandbox) == "1");

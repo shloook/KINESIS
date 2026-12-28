@@ -235,7 +235,6 @@ export function installKinesisBridge(transport: BridgeTransport): void {
 
     whatsapp: {
       toggle: () => invoke('whatsapp.toggle'),
-      toggleExpand: () => invoke('whatsapp.toggleExpand'),
       reload: () => invoke('whatsapp.reload'),
       getState: () => invoke('whatsapp.getState'),
     },
@@ -265,7 +264,10 @@ export function installKinesisBridge(transport: BridgeTransport): void {
       open: (id) => invoke('downloads.open', id),
       reveal: (id) => invoke('downloads.reveal', id),
       cancel: (id) => invoke('downloads.cancel', id),
+      retry: (id) => invoke('downloads.retry', id),
+      remove: (id) => invoke('downloads.remove', id),
       clearCompleted: () => invoke('downloads.clearCompleted'),
+      clearAll: () => invoke('downloads.clearAll'),
     },
 
     print: {

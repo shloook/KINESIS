@@ -21,6 +21,7 @@ interface WorkspaceRailProps {
   onCreateClick: () => void;
   onToggleWhatsApp: () => void;
   onOpenSettings: (url: string) => void;
+  onToggleShieldPopover?: (anchorEl: HTMLElement) => void;
 }
 
 export function WorkspaceIcon({ icon, className }: { icon: string; className?: string }) {
@@ -50,6 +51,7 @@ export const WorkspaceRail: React.FC<WorkspaceRailProps> = ({
   onCreateClick,
   onToggleWhatsApp,
   onOpenSettings,
+  onToggleShieldPopover,
 }) => {
   return (
     <nav
@@ -116,7 +118,7 @@ export const WorkspaceRail: React.FC<WorkspaceRailProps> = ({
         <button
           type="button"
           onClick={onToggleWhatsApp}
-          title={`WhatsApp Sidebar (${whatsapp.open ? 'Open' : 'Hidden'} · ${whatsapp.partition})`}
+          title={`WhatsApp (${whatsapp.open ? 'Open' : 'Hidden'} · ${whatsapp.partition})`}
           className="k-dock-icon relative flex w-full flex-col items-center justify-center gap-0.5 rounded-[var(--radius-card)] px-1 py-1.5"
           data-active={whatsapp.open ? 'true' : 'false'}
           style={{
@@ -167,8 +169,11 @@ export const WorkspaceRail: React.FC<WorkspaceRailProps> = ({
         </button>
         <button
           type="button"
-          onClick={() => onOpenSettings(INTERNAL_ROUTES.privacy.url)}
-          title="Privacy Shield Dashboard"
+          onClick={(e) => {
+            if (onToggleShieldPopover) onToggleShieldPopover(e.currentTarget);
+            else onOpenSettings(INTERNAL_ROUTES.privacy.url);
+          }}
+          title="Kinesis Privacy Shield"
           className="k-dock-icon flex w-full flex-col items-center justify-center gap-0.5 rounded-[var(--radius-card)] px-1 py-1.5"
         >
           <NavBrandIcon kind="shield" className="h-4 w-4" />

@@ -8,9 +8,14 @@ import { GlassButton } from './ui/GlassControls';
 interface DownloadsPopoverProps {
   downloads: DownloadItem[];
   onClose: () => void;
+  onOpenDownloadsPage?: () => void;
 }
 
-export const DownloadsPopover: React.FC<DownloadsPopoverProps> = ({ downloads, onClose }) => {
+export const DownloadsPopover: React.FC<DownloadsPopoverProps> = ({
+  downloads,
+  onClose,
+  onOpenDownloadsPage,
+}) => {
   return (
     <div
       className="fixed inset-0 z-50"
@@ -94,7 +99,20 @@ export const DownloadsPopover: React.FC<DownloadsPopoverProps> = ({ downloads, o
               </div>
             );
           })}
+          {downloads.length === 0 && (
+            <div className="py-5 text-center text-[0.6875rem]" style={{ color: 'var(--k-text-muted)' }}>
+              No downloads yet.
+            </div>
+          )}
         </div>
+
+        {onOpenDownloadsPage && (
+          <div className="mt-2 border-t pt-2" style={{ borderColor: 'var(--k-border)' }}>
+            <GlassButton size="sm" className="w-full justify-center" onClick={onOpenDownloadsPage}>
+              Open Downloads Page
+            </GlassButton>
+          </div>
+        )}
       </div>
     </div>
   );

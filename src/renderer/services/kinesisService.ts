@@ -140,7 +140,6 @@ export const kinesisService: KinesisAPI = {
 
   whatsapp: {
     toggle: () => getBridge().whatsapp.toggle(),
-    toggleExpand: () => getBridge().whatsapp.toggleExpand(),
     reload: () => getBridge().whatsapp.reload(),
     getState: () => getBridge().whatsapp.getState(),
   },
@@ -170,7 +169,10 @@ export const kinesisService: KinesisAPI = {
     open: (id) => getBridge().downloads.open(id),
     reveal: (id) => getBridge().downloads.reveal(id),
     cancel: (id) => getBridge().downloads.cancel(id),
+    retry: (id) => getBridge().downloads.retry(id),
+    remove: (id) => getBridge().downloads.remove(id),
     clearCompleted: () => getBridge().downloads.clearCompleted(),
+    clearAll: () => getBridge().downloads.clearAll(),
   },
 
   print: {

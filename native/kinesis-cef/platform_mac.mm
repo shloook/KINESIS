@@ -48,7 +48,12 @@ std::string FindNodeExecutable(const std::string& resourcesDir) {
 }
 
 std::string LoadOrCreateOsVaultKeyBase64(const std::string& /*userDataDir*/, bool skipVault) {
+#if defined(__APPLE__)
+  const char* envMockKc = std::getenv("KINESIS_MOCK_KEYCHAIN");
+  if (skipVault || (envMockKc && std::string(envMockKc) == "1")) return "";
+#else
   if (skipVault) return "";
+#endif
 
   NSDictionary* query = @{
     (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
@@ -65,6 +70,11 @@ std::string LoadOrCreateOsVaultKeyBase64(const std::string& /*userDataDir*/, boo
       return [data base64EncodedStringWithOptions:0].UTF8String;
     }
   }
+  // Never overwrite an existing Keychain entry on auth/ACL errors or user cancellation.
+  if (st != errSecItemNotFound) {
+    fprintf(stderr, "[kinesis-vault] Keychain lookup returned OSStatus %d; preserving existing key.\n", static_cast<int>(st));
+    return "";
+  }
 
   uint8_t keyBytes[32];
   if (SecRandomCopyBytes(kSecRandomDefault, sizeof(keyBytes), keyBytes) != errSecSuccess) {
@@ -79,16 +89,8 @@ std::string LoadOrCreateOsVaultKeyBase64(const std::string& /*userDataDir*/, boo
     (__bridge id)kSecValueData: newData,
   };
   OSStatus addStatus = SecItemAdd((__bridge CFDictionaryRef)addQuery, nullptr);
-  if (addStatus == errSecDuplicateItem) {
-    NSDictionary* match = @{
-      (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
-      (__bridge id)kSecAttrService: kVaultService,
-      (__bridge id)kSecAttrAccount: kVaultAccount,
-    };
-    NSDictionary* attrs = @{(__bridge id)kSecValueData: newData};
-    addStatus = SecItemUpdate((__bridge CFDictionaryRef)match, (__bridge CFDictionaryRef)attrs);
-  }
   if (addStatus != errSecSuccess) {
+    fprintf(stderr, "[kinesis-vault] Keychain add returned OSStatus %d.\n", static_cast<int>(addStatus));
     return "";
   }
   return [newData base64EncodedStringWithOptions:0].UTF8String;

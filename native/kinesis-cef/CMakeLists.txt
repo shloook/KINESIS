@@ -74,8 +74,24 @@ if(NOT MSVC AND (CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$"))
   endif()
 endif()
 if(NOT _kinesis_allow_m64)
-  list(REMOVE_ITEM CEF_COMPILER_FLAGS -m64 -march=x86-64)
-  list(REMOVE_ITEM CEF_LINKER_FLAGS -m64)
+  foreach(_flag_var
+      CEF_COMPILER_FLAGS
+      CEF_C_COMPILER_FLAGS
+      CEF_CXX_COMPILER_FLAGS
+      CEF_LINKER_FLAGS
+      CEF_EXE_LINKER_FLAGS
+      CEF_SHARED_LINKER_FLAGS)
+    if(DEFINED ${_flag_var})
+      list(REMOVE_ITEM ${_flag_var} -m64 -march=x86-64 -mtune=generic)
+    endif()
+  endforeach()
+  foreach(_str_flag_var CMAKE_C_FLAGS CMAKE_CXX_FLAGS CMAKE_EXE_LINKER_FLAGS CMAKE_SHARED_LINKER_FLAGS)
+    if(DEFINED ${_str_flag_var})
+      string(REGEX REPLACE "(^| )-m64( |$)" " " ${_str_flag_var} "${${_str_flag_var}}")
+      string(REGEX REPLACE "(^| )-march=x86-64( |$)" " " ${_str_flag_var} "${${_str_flag_var}}")
+      string(STRIP "${${_str_flag_var}}" ${_str_flag_var})
+    endif()
+  endforeach()
 endif()
 
 # Build official CEF C++ wrapper static library

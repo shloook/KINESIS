@@ -1,0 +1,145 @@
+name: Kinesis CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  schedule:
+    # Weekly dependency check & vulnerability scan (Mondays 06:30 UTC)
+    - cron: "30 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04-arm
+            platform: linux
+            arch: arm64
+            label: Linux (arm64)
+          - os: windows-latest
+            platform: win
+            arch: arm64
+            label: Windows (arm64)
+          - os: macos-15
+            platform: mac
+            arch: arm64
+            label: macOS Apple Silicon (arm64)
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Check CMake ARM64 flag guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Ensure no unguarded -m64 flags exist in build scripts or CMakeLists.
+          if grep -rn -- "-m64" scripts/; then
+            echo "Found forbidden -m64 flag inside scripts/."
+            exit 1
+          fi
+          grep -q "list(REMOVE_ITEM \${_flag_var} -m64" native/kinesis-cef/CMakeLists.txt
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run unit and UI tests
+        run: npm test
+
+      - name: Build renderer
+        run: npm run build:renderer
+
+      - name: Bundle host daemon and CEF bridge
+        env:
+          KINESIS_ARCH: ${{ matrix.arch }}
+        shell: bash
+        run: |
+          node --input-type=module -e "
+          import { build } from 'esbuild';
+          await build({
+            entryPoints: ['src/host/engine-daemon.ts'],
+            outfile: 'dist-host/engine-daemon.cjs',
+            bundle: true,
+            platform: 'node',
+            target: 'node22',
+            format: 'cjs',
+            external: ['node:sqlite', '@cliqz/adblocker'],
+            alias: {
+              '@shared': './src/shared',
+              '@core': './src/core',
+              '@host': './src/host',
+              '@engine': './src/engine',
+              '@main': './src/main',
+              '@plugins': './src/plugins'
+            }
+          });
+          await build({
+            entryPoints: ['src/host/cef-bridge.ts'],
+            outfile: 'dist-host/cef-bridge.js',
+            bundle: true,
+            platform: 'browser',
+            target: 'chrome120',
+            format: 'iife',
+            alias: {
+              '@shared': './src/shared',
+              '@renderer': './src/renderer'
+            }
+          });
+          "
+
+  dependency-audit:
+    name: Weekly Dependency Check (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04-arm
+            label: Linux (arm64)
+          - os: windows-latest
+            label: Windows (arm64)
+          - os: macos-15
+            label: macOS Apple Silicon (arm64)
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Run npm vulnerability scan
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm audit --omit=dev --audit-level=critical
+          echo "--- Full audit summary (informational) ---"
+          npm audit --audit-level=moderate || true

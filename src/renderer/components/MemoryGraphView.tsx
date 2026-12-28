@@ -92,6 +92,13 @@ const ALL_EDGE_TYPES: EdgeType[] = [
 
 type TimePreset = 'today' | '7d' | '30d' | 'all';
 
+const TIME_PRESET_LABELS: Record<TimePreset, string> = {
+  today: '1 day',
+  '7d': '7 days',
+  '30d': '30 days',
+  all: 'All',
+};
+
 interface SimNode extends SimulationNodeDatum {
   id: string;
   data: GraphNode;
@@ -225,7 +232,11 @@ export const MemoryGraphView: React.FC<MemoryGraphViewProps> = ({ onNavigate }) 
     let cancelled = false;
     const t = window.setTimeout(() => {
       void graphService
-        .searchNodes(q, { nodeTypes: enabledNodeTypes, limit: 12 })
+        .searchNodes(q, {
+          nodeTypes: enabledNodeTypes,
+          timeRange: getTimeRange(timePreset),
+          limit: 12,
+        })
         .then((res) => {
           if (!cancelled) setSearchResults(res);
         });
@@ -234,7 +245,7 @@ export const MemoryGraphView: React.FC<MemoryGraphViewProps> = ({ onNavigate }) 
       cancelled = true;
       window.clearTimeout(t);
     };
-  }, [enabledNodeTypes, searchQuery]);
+  }, [enabledNodeTypes, searchQuery, timePreset]);
 
   // Build adjacency map for instant O(1) 1-hop hover highlighting
   useEffect(() => {
@@ -830,13 +841,13 @@ export const MemoryGraphView: React.FC<MemoryGraphViewProps> = ({ onNavigate }) 
               key={preset}
               type="button"
               onClick={() => setTimePreset(preset)}
-              className="rounded-full px-2.5 py-0.5 font-mono text-[10px] uppercase transition-colors"
+              className="rounded-full px-2.5 py-0.5 font-mono text-[10px] transition-colors"
               style={{
                 backgroundColor: timePreset === preset ? 'var(--k-bg-surface-hover)' : 'transparent',
                 color: timePreset === preset ? 'var(--k-teal)' : 'var(--k-text-muted)',
               }}
             >
-              {preset}
+              {TIME_PRESET_LABELS[preset]}
             </button>
           ))}
         </div>
@@ -961,6 +972,33 @@ export const MemoryGraphView: React.FC<MemoryGraphViewProps> = ({ onNavigate }) 
           </button>
         )}
       </div>
+
+      {timePreset === 'all' && settings && !settings.memory_keep_all_time && (
+        <div
+          className="z-10 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5"
+          style={{
+            backgroundColor: 'var(--k-bg-surface)',
+            borderColor: 'var(--k-border)',
+          }}
+        >
+          <span className="text-[10.5px]" style={{ color: 'var(--k-text-secondary)' }}>
+            Showing up to {settings.ttlDays} days of retained Memory. Enable All-Time storage to keep older entries locally (disabling reverts to {settings.ttlDays}-day retention).
+          </span>
+          <GlassSwitch
+            compact
+            label="Allow local storage for All-Time Memory"
+            checked={settings.memory_keep_all_time}
+            onChange={(next) =>
+              void graphService
+                .updateSettings({ memory_keep_all_time: next })
+                .then((updated) => {
+                  setSettings(updated);
+                  void loadGraph();
+                })
+            }
+          />
+        </div>
+      )}
 
       {/* Main Canvas + Optional Drawers */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
@@ -1220,19 +1258,40 @@ export const MemoryGraphView: React.FC<MemoryGraphViewProps> = ({ onNavigate }) 
                     .then(setSettings)
                 }
               />
+              <div className="space-y-1 rounded-[var(--radius-card)] border p-2.5" style={{ borderColor: 'var(--k-border)', backgroundColor: 'var(--k-bg-input)' }}>
+                <GlassSwitch
+                  compact
+                  label="Allow local storage for All-Time Memory"
+                  checked={settings.memory_keep_all_time}
+                  onChange={(next) =>
+                    void graphService
+                      .updateSettings({ memory_keep_all_time: next })
+                      .then((updated) => {
+                        setSettings(updated);
+                        void loadGraph();
+                      })
+                  }
+                />
+                <div className="text-[9.5px] leading-snug" style={{ color: 'var(--k-text-muted)' }}>
+                  {settings.memory_keep_all_time
+                    ? 'All Memory entries stay stored locally until cleared. Disabling this reverts to 30-day retention.'
+                    : `Entries older than ${settings.ttlDays} days are pruned automatically. Enable to keep All-Time Memory locally.`}
+                </div>
+              </div>
               <div className="flex items-center justify-between">
                 <span style={{ color: 'var(--k-text-secondary)' }}>TTL retention (days)</span>
                 <input
                   type="number"
                   min={1}
                   max={365}
+                  disabled={settings.memory_keep_all_time}
                   value={settings.ttlDays}
                   onChange={(e) =>
                     void graphService
                       .updateSettings({ ttlDays: Math.max(1, Math.min(365, Number(e.target.value) || 30)) })
                       .then(setSettings)
                   }
-                  className="w-16 rounded border px-1.5 py-0.5 text-right font-mono text-[10.5px]"
+                  className="w-16 rounded border px-1.5 py-0.5 text-right font-mono text-[10.5px] disabled:opacity-50"
                   style={{ borderColor: 'var(--k-border)', backgroundColor: 'var(--k-bg-input)', color: 'var(--k-text-primary)' }}
                 />
               </div>
