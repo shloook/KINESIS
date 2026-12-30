@@ -2159,13 +2159,17 @@ test('multiplatform CEF sync, ARM64 flag guards & CI vulnerability scan workflow
     assert.equal(fs.readFileSync(path.resolve(script), 'utf8').includes('-m64'), false, `${script} must not pass -m64`);
   }
 
-  // CI uses ubuntu-latest (x64) for fast queueing; weekly CEF sync covers Linux arm64, Windows arm64, and macOS Apple Silicon
-  assert.ok(ciYml.includes('ubuntu-latest'));
+  // CI pins ubuntu-24.04 (x64) and macos-15 (arm64); weekly CEF sync covers Linux arm64, Windows arm64, and macOS Apple Silicon
+  assert.ok(ciYml.includes('ubuntu-24.04'));
+  assert.ok(ciYml.includes('macos-15'));
+  assert.ok(ciYml.includes('actions/cache@v6'));
+  assert.ok(ciYml.includes('third_party/cef'));
+  assert.ok(ciYml.includes("cancel-in-progress: ${{ github.event_name == 'pull_request' }}"));
   assert.ok(syncYml.includes('ubuntu-24.04-arm'));
+  assert.ok(syncYml.includes('macos-latest'));
   for (const yml of [ciYml, syncYml]) {
     assert.ok(yml.includes('windows-latest'));
     assert.ok(yml.includes('arch: arm64'));
-    assert.ok(yml.includes('macos-latest'));
   }
   assert.equal(ciYml.includes('dependency-audit'), false);
   assert.equal(ciYml.includes('schedule:'), false);
