@@ -14,14 +14,13 @@
     "resolveJsonModule": true,
     "isolatedModules": true,
     "noEmit": true,
-    "baseUrl": ".",
     "paths": {
-      "@shared/*": ["src/shared/*"],
-      "@core/*": ["src/core/*"],
-      "@host/*": ["src/host/*"],
-      "@engine/*": ["src/engine/*"],
-      "@main/*": ["src/main/*"],
-      "@plugins/*": ["src/plugins/*"]
+      "@shared/*": ["./src/shared/*"],
+      "@core/*": ["./src/core/*"],
+      "@host/*": ["./src/host/*"],
+      "@engine/*": ["./src/engine/*"],
+      "@main/*": ["./src/main/*"],
+      "@plugins/*": ["./src/plugins/*"]
     }
   },
   "include": ["src/core/**/*.ts", "src/host/**/*.ts", "src/engine/**/*.ts", "src/main/**/*.ts", "src/plugins/**/*.ts", "src/shared/**/*.ts"]

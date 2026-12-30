@@ -32,17 +32,17 @@ jobs:
             platform: win
             arch: arm64
             label: Windows (arm64)
-          - os: macos-15
+          - os: macos-latest
             platform: mac
             arch: arm64
             label: macOS Apple Silicon (arm64)
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -120,15 +120,15 @@ jobs:
             label: Linux (arm64)
           - os: windows-latest
             label: Windows (arm64)
-          - os: macos-15
+          - os: macos-latest
             label: macOS Apple Silicon (arm64)
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm

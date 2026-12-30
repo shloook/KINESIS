@@ -1592,7 +1592,8 @@ test('cross-platform host, lazy bundle splitting, opt-in time-travel & completed
   const settingsTsx = fs.readFileSync(path.resolve('src/renderer/views/SettingsView.tsx'), 'utf8');
 
   // Phase 1: bundle splitting, lazy-loaded views, dev-origin gated Time-Travel capture, clean labels
-  assert.ok(viteConfig.includes('manualChunks'));
+  assert.ok(viteConfig.includes('rolldownOptions'));
+  assert.ok(viteConfig.includes('codeSplitting'));
   assert.ok(appTsx.includes('lazy(() =>'));
   assert.ok(appTsx.includes('<Suspense fallback={<ViewFallback />}>'));
   assert.ok(ttCapture.includes('__KINESIS_TT_ARM__'));
@@ -2162,7 +2163,7 @@ test('multiplatform CEF sync, ARM64 flag guards & CI vulnerability scan workflow
     assert.ok(yml.includes('ubuntu-24.04-arm'));
     assert.ok(yml.includes('windows-latest'));
     assert.ok(yml.includes('arch: arm64'));
-    assert.ok(yml.includes('macos-15'));
+    assert.ok(yml.includes('macos-latest'));
   }
   assert.ok(ciYml.includes('npm audit --omit=dev --audit-level=critical'));
   assert.ok(ciYml.includes('cron:'));

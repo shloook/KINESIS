@@ -24,14 +24,16 @@ export default defineConfig({
     emptyOutDir: true,
     target: 'chrome134',
     sourcemap: false,
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks: {
-          'react-vendor': ['react', 'react-dom'],
-          pdfjs: ['pdfjs-dist'],
-          xlsx: ['xlsx'],
-          d3: ['d3-force'],
-          icons: ['lucide-react'],
+        codeSplitting: {
+          groups: [
+            { name: 'react-vendor', test: /node_modules[\\/]react(-dom)?[\\/]/ },
+            { name: 'pdfjs', test: /node_modules[\\/]pdfjs-dist[\\/]/ },
+            { name: 'xlsx', test: /node_modules[\\/]xlsx[\\/]/ },
+            { name: 'd3', test: /node_modules[\\/]d3-force[\\/]/ },
+            { name: 'icons', test: /node_modules[\\/]lucide-react[\\/]/ },
+          ],
         },
       },
     },

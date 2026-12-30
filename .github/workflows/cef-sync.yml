@@ -30,18 +30,18 @@ jobs:
           - os: windows-latest
             arch: arm64
             label: Windows (arm64)
-          - os: macos-15
+          - os: macos-latest
             arch: arm64
             label: macOS Apple Silicon (arm64)
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           submodules: recursive
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -69,7 +69,7 @@ jobs:
 
       - name: Open sync PR when versions changed (Linux arm64 lead job)
         if: matrix.os == 'ubuntu-24.04-arm' && (github.event_name != 'workflow_dispatch' || inputs.apply_updates)
-        uses: peter-evans/create-pull-request@v7
+        uses: peter-evans/create-pull-request@v8
         with:
           branch: chore/cef-chromium-sync
           title: "chore(cef): weekly Chromium & CEF stable sync"
