@@ -110,6 +110,8 @@ for (const pkg of ['@cliqz/adblocker', 'tldts-experimental']) {
 }
 const iconSrc = path.join(rootDir, 'build', 'icon.png');
 if (fs.existsSync(iconSrc)) fs.copyFileSync(iconSrc, path.join(resourcesDir, 'icon.png'));
+const icoSrc = path.join(rootDir, 'build', 'icon.ico');
+if (fs.existsSync(icoSrc)) fs.copyFileSync(icoSrc, path.join(resourcesDir, 'icon.ico'));
 
 console.log('4/4 Staging optional bundled Node.js runtime...');
 execFileSync(process.execPath, [path.join(rootDir, 'scripts/stage-node.mjs'), path.join(resourcesDir, 'bin'), 'win32', arch], {

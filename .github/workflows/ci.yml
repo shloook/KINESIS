@@ -14,7 +14,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   verify:
@@ -108,3 +108,280 @@ jobs:
             }
           });
           "
+
+  package:
+    name: Package (${{ matrix.label }})
+    needs: verify
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    env:
+      CEF_VERSION: "156.0.35+gee5e2fa+chromium-156.0.8078.149"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux
+            arch: x64
+            cef_platform: linux64
+            label: Linux (x64 · deb/AppImage)
+          - os: windows-latest
+            platform: win
+            arch: x64
+            cef_platform: windows64
+            label: Windows (x64 · exe)
+          - os: macos-latest
+            platform: mac
+            arch: arm64
+            cef_platform: macosarm64
+            label: macOS Apple Silicon (arm64 · dmg)
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Resolve package version
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="$(node -p "require('./package.json').version")"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Install Linux build dependencies
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build pkg-config libx11-dev libsecret-1-dev libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 libpango-1.0-0 libcairo2 xvfb dpkg-dev
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Build renderer assets
+        run: npm run build:renderer
+
+      - name: Build icons & voice helper (macOS)
+        if: matrix.platform == 'mac'
+        run: npm run build:icons && npm run build:voice
+
+      - name: Download official CEF minimal binary distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p third_party/cef
+          ENCODED_VER="${CEF_VERSION//+/%2B}"
+          ARCHIVE="cef_binary_${CEF_VERSION}_${{ matrix.cef_platform }}_minimal.tar.xz"
+          curl -fL --retry 3 "https://cef-builds.spotifycdn.com/cef_binary_${ENCODED_VER}_${{ matrix.cef_platform }}_minimal.tar.xz" -o "third_party/cef/${ARCHIVE}"
+          tar -xJf "third_party/cef/${ARCHIVE}" -C third_party/cef
+          rm -f "third_party/cef/${ARCHIVE}"
+
+      - name: Allocate swap space (Linux)
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          CURRENT_SWAP_KB="$(awk '/^SwapTotal:/ {print $2}' /proc/meminfo)"
+          if [ "${CURRENT_SWAP_KB:-0}" -ge 8388608 ]; then
+            echo "Swap already configured (${CURRENT_SWAP_KB} kB); skipping allocation."
+            swapon --show
+            exit 0
+          fi
+          SWAP_FILE="/swapfile.kinesis"
+          if [ -d /mnt ] && [ "$(df -Pk /mnt | awk 'NR==2 {print $4}')" -gt "$(df -Pk / | awk 'NR==2 {print $4}')" ]; then
+            SWAP_FILE="/mnt/swapfile.kinesis"
+          fi
+          sudo rm -f "$SWAP_FILE"
+          if ! sudo fallocate -l 8G "$SWAP_FILE"; then
+            sudo dd if=/dev/zero of="$SWAP_FILE" bs=1M count=8192 status=none
+          fi
+          sudo chmod 600 "$SWAP_FILE"
+          sudo mkswap "$SWAP_FILE"
+          sudo swapon "$SWAP_FILE"
+
+      - name: Build macOS CEF bundle
+        if: matrix.platform == 'mac'
+        env:
+          KINESIS_ARCH: ${{ matrix.arch }}
+          KINESIS_DOWNLOAD_NODE: "1"
+        run: node scripts/build-cef.mjs
+
+      - name: Build Windows CEF package
+        if: matrix.platform == 'win'
+        env:
+          KINESIS_ARCH: ${{ matrix.arch }}
+          KINESIS_DOWNLOAD_NODE: "1"
+        run: node scripts/build-cef-win.mjs
+
+      - name: Build Linux CEF package
+        if: matrix.platform == 'linux'
+        env:
+          KINESIS_ARCH: ${{ matrix.arch }}
+          KINESIS_DOWNLOAD_NODE: "1"
+        run: node scripts/build-cef-linux.mjs
+
+      - name: Package Linux installers (deb & AppImage)
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.meta.outputs.version }}"
+          APP_DIR="release/chromium-linux-x64/Kinesis"
+          mkdir -p dist-installers
+
+          # .deb package
+          DEB_STAGE="$RUNNER_TEMP/kinesis-deb"
+          rm -rf "$DEB_STAGE"
+          mkdir -p "$DEB_STAGE/DEBIAN" "$DEB_STAGE/opt/kinesis" "$DEB_STAGE/usr/bin" \
+            "$DEB_STAGE/usr/share/applications" "$DEB_STAGE/usr/share/icons/hicolor/512x512/apps"
+          cp -a "$APP_DIR/." "$DEB_STAGE/opt/kinesis/"
+          ln -s /opt/kinesis/Kinesis "$DEB_STAGE/usr/bin/kinesis"
+          cp build/icon.png "$DEB_STAGE/usr/share/icons/hicolor/512x512/apps/kinesis.png"
+          cat > "$DEB_STAGE/usr/share/applications/kinesis.desktop" <<'EOF'
+          [Desktop Entry]
+          Name=Kinesis
+          Comment=Privacy-first modular developer browser
+          Exec=/opt/kinesis/Kinesis %U
+          Icon=kinesis
+          Terminal=false
+          Type=Application
+          Categories=Network;WebBrowser;Development;
+          EOF
+          cat > "$DEB_STAGE/DEBIAN/control" <<EOF
+          Package: kinesis-browser
+          Version: ${VERSION}
+          Section: web
+          Priority: optional
+          Architecture: amd64
+          Maintainer: Kinesis Team <hello@kinesis.dev>
+          Description: Privacy-first modular developer browser
+          EOF
+          dpkg-deb --build --root-owner-group "$DEB_STAGE" "dist-installers/Kinesis-${VERSION}-amd64.deb"
+
+          # .AppImage package (extract-and-run avoids requiring FUSE on runners)
+          APPIMAGE_DIR="$RUNNER_TEMP/Kinesis.AppDir"
+          rm -rf "$APPIMAGE_DIR"
+          mkdir -p "$APPIMAGE_DIR/usr/bin" "$APPIMAGE_DIR/usr/lib/kinesis"
+          cp -a "$APP_DIR/." "$APPIMAGE_DIR/usr/lib/kinesis/"
+          cp build/icon.png "$APPIMAGE_DIR/kinesis.png"
+          ln -s kinesis.png "$APPIMAGE_DIR/.DirIcon"
+          cat > "$APPIMAGE_DIR/kinesis.desktop" <<'EOF'
+          [Desktop Entry]
+          Name=Kinesis
+          Comment=Privacy-first modular developer browser
+          Exec=Kinesis %U
+          Icon=kinesis
+          Terminal=false
+          Type=Application
+          Categories=Network;WebBrowser;Development;
+          EOF
+          cat > "$APPIMAGE_DIR/AppRun" <<'EOF'
+          #!/bin/sh
+          HERE="$(dirname "$(readlink -f "$0")")"
+          exec "$HERE/usr/lib/kinesis/Kinesis" "$@"
+          EOF
+          chmod 0755 "$APPIMAGE_DIR/AppRun"
+          APPIMAGE_TOOL="$RUNNER_TEMP/appimagetool-x86_64.AppImage"
+          curl -fL --retry 3 "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage" -o "$APPIMAGE_TOOL"
+          chmod 0755 "$APPIMAGE_TOOL"
+          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGE_TOOL" "$APPIMAGE_DIR" "dist-installers/Kinesis-${VERSION}-x86_64.AppImage"
+
+      - name: Package Windows installer (exe)
+        if: matrix.platform == 'win'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = "${{ steps.meta.outputs.version }}"
+          New-Item -ItemType Directory -Force -Path "dist-installers" | Out-Null
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            choco install nsis -y --no-progress
+            $env:PATH += ";C:\Program Files (x86)\NSIS"
+          }
+          $outFile = (Resolve-Path "dist-installers").Path + "\Kinesis-$version-x64-setup.exe"
+          $srcDir = (Resolve-Path "release\chromium-win-x64\Kinesis").Path
+          $nsi = @'
+          !define APP_NAME "Kinesis"
+          !define APP_VERSION "__VERSION__"
+          Name "${APP_NAME} ${APP_VERSION}"
+          OutFile "__OUT_FILE__"
+          Icon "__SRC_DIR__\resources\icon.ico"
+          InstallDir "$LOCALAPPDATA\Programs\Kinesis"
+          RequestExecutionLevel user
+          SetCompressor /SOLID lzma
+
+          Page directory
+          Page instfiles
+          UninstPage uninstConfirm
+          UninstPage instfiles
+
+          Section "Install"
+            SetOutPath "$INSTDIR"
+            File /r "__SRC_DIR__\*.*"
+            WriteUninstaller "$INSTDIR\Uninstall.exe"
+            CreateDirectory "$SMPROGRAMS\${APP_NAME}"
+            CreateShortcut "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk" "$INSTDIR\Kinesis.exe"
+            CreateShortcut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\Kinesis.exe"
+          SectionEnd
+
+          Section "Uninstall"
+            Delete "$DESKTOP\${APP_NAME}.lnk"
+            RMDir /r "$SMPROGRAMS\${APP_NAME}"
+            RMDir /r "$INSTDIR"
+          SectionEnd
+          '@
+          $nsi = $nsi.Replace("__VERSION__", $version).Replace("__OUT_FILE__", $outFile).Replace("__SRC_DIR__", $srcDir)
+          $nsiPath = Join-Path $env:RUNNER_TEMP "kinesis-installer.nsi"
+          Set-Content -Path $nsiPath -Value $nsi -Encoding UTF8
+          makensis $nsiPath
+
+      - name: Package macOS installer (dmg)
+        if: matrix.platform == 'mac'
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.meta.outputs.version }}"
+          DMG_STAGE="$RUNNER_TEMP/kinesis-dmg"
+          rm -rf "$DMG_STAGE"
+          mkdir -p "$DMG_STAGE" dist-installers
+          cp -R "release/chromium-mac-arm64/Kinesis.app" "$DMG_STAGE/"
+          ln -s /Applications "$DMG_STAGE/Applications"
+          hdiutil create -volname "Kinesis" -srcfolder "$DMG_STAGE" -ov -format UDZO "dist-installers/Kinesis-${VERSION}-arm64.dmg"
+
+      - name: Upload built installers
+        uses: actions/upload-artifact@v7
+        with:
+          name: installers-${{ matrix.platform }}-${{ matrix.arch }}
+          path: dist-installers/*
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download installer artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: installers-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Publish release assets
+        uses: softprops/action-gh-release@v3
+        with:
+          files: release-assets/*
+          generate_release_notes: true
+          fail_on_unmatched_files: true

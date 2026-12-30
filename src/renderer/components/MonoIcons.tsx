@@ -15,7 +15,7 @@ export const KinesisMark: React.FC<{ className?: string; style?: React.CSSProper
     alt="Kinesis"
     draggable={false}
     className={className}
-    style={{ objectFit: 'contain', borderRadius: '22%', ...style }}
+    style={{ objectFit: 'contain', ...style }}
   />
 );
 

@@ -20,7 +20,7 @@ if (fs.existsSync(customLogoPath)) {
     fs.existsSync(icon512) &&
     iconSizes.every((s) => fs.existsSync(path.join(iconsDir, `${s}x${s}.png`)));
   if (allPresent) {
-    console.log('Using committed custom Kinesis logo assets (build/icon.png & build/icons/).');
+    console.log('Using committed custom Kinesis logo assets (build/icon.png, build/icon.ico, build/Kinesis.icns & build/icons/).');
     process.exit(0);
   }
 }
