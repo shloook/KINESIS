@@ -25,10 +25,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-24.04-arm
+          - os: ubuntu-latest
             platform: linux
-            arch: arm64
-            label: Linux (arm64)
+            arch: x64
+            label: Linux (x64)
           - os: windows-latest
             platform: win
             arch: arm64

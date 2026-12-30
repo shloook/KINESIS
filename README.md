@@ -52,4 +52,4 @@ npm run dist:linux     # Build Linux AppImage + deb (x64 + arm64)
 npm run dist:all       # Multi-platform x64/arm64 build configuration
 ```
 
-CI matrix packaging for all 6 platform/architecture combinations lives in `.github/workflows/release.yml`. SHLOK
+CI matrix packaging for all 6 platform/architecture combinations lives in `.github/workflows/release.yml`.

@@ -2159,9 +2159,10 @@ test('multiplatform CEF sync, ARM64 flag guards & CI vulnerability scan workflow
     assert.equal(fs.readFileSync(path.resolve(script), 'utf8').includes('-m64'), false, `${script} must not pass -m64`);
   }
 
-  // CI, weekly CEF sync, and Dependabot cover Linux arm64, Windows arm64, and macOS Apple Silicon
+  // CI uses ubuntu-latest (x64) for fast queueing; weekly CEF sync covers Linux arm64, Windows arm64, and macOS Apple Silicon
+  assert.ok(ciYml.includes('ubuntu-latest'));
+  assert.ok(syncYml.includes('ubuntu-24.04-arm'));
   for (const yml of [ciYml, syncYml]) {
-    assert.ok(yml.includes('ubuntu-24.04-arm'));
     assert.ok(yml.includes('windows-latest'));
     assert.ok(yml.includes('arch: arm64'));
     assert.ok(yml.includes('macos-latest'));
