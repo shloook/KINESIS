@@ -7,9 +7,6 @@ on:
   pull_request:
     branches:
       - main
-  schedule:
-    # Weekly dependency check & vulnerability scan (Mondays 06:30 UTC)
-    - cron: "30 6 * * 1"
   workflow_dispatch:
 
 permissions:
@@ -111,39 +108,3 @@ jobs:
             }
           });
           "
-
-  dependency-audit:
-    name: Weekly Dependency Check (${{ matrix.label }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04-arm
-            label: Linux (arm64)
-          - os: windows-latest
-            label: Windows (arm64)
-          - os: macos-latest
-            label: macOS Apple Silicon (arm64)
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Install npm dependencies
-        run: npm ci
-
-      - name: Run npm vulnerability scan
-        shell: bash
-        run: |
-          set -euo pipefail
-          npm audit --omit=dev --audit-level=critical
-          echo "--- Full audit summary (informational) ---"
-          npm audit --audit-level=moderate || true

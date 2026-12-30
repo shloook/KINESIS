@@ -2143,6 +2143,7 @@ test('stability & teardown locks: autorelease pool, alive guards, loopback drain
 test('multiplatform CEF sync, ARM64 flag guards & CI vulnerability scan workflows', () => {
   const cmakeTxt = fs.readFileSync(path.resolve('native/kinesis-cef/CMakeLists.txt'), 'utf8');
   const ciYml = fs.readFileSync(path.resolve('.github/workflows/ci.yml'), 'utf8');
+  const depCheckYml = fs.readFileSync(path.resolve('.github/workflows/dependency-check.yml'), 'utf8');
   const syncYml = fs.readFileSync(path.resolve('.github/workflows/cef-sync.yml'), 'utf8');
   const dependabotYml = fs.readFileSync(path.resolve('.github/dependabot.yml'), 'utf8');
   const syncScript = fs.readFileSync(path.resolve('scripts/sync-cef-version.mjs'), 'utf8');
@@ -2165,8 +2166,12 @@ test('multiplatform CEF sync, ARM64 flag guards & CI vulnerability scan workflow
     assert.ok(yml.includes('arch: arm64'));
     assert.ok(yml.includes('macos-latest'));
   }
-  assert.ok(ciYml.includes('npm audit --omit=dev --audit-level=critical'));
-  assert.ok(ciYml.includes('cron:'));
+  assert.equal(ciYml.includes('dependency-audit'), false);
+  assert.equal(ciYml.includes('schedule:'), false);
+  assert.ok(depCheckYml.includes('cron:'));
+  assert.ok(depCheckYml.includes('workflow_dispatch:'));
+  assert.equal(depCheckYml.includes('push:'), false);
+  assert.ok(depCheckYml.includes('npm audit --omit=dev --audit-level=critical'));
   assert.ok(syncYml.includes('scripts/sync-cef-version.mjs'));
   assert.ok(syncYml.includes('cron:'));
   assert.ok(dependabotYml.includes('package-ecosystem: "npm"'));
