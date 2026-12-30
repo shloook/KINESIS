@@ -9,6 +9,11 @@ on:
 env:
   CEF_VERSION: "156.0.35+gee5e2fa+chromium-156.0.8078.149"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  # Serialize releases/builds on main and version tags instead of cancelling mid-flight.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
+
 jobs:
   build:
     name: Build (${{ matrix.label }})
