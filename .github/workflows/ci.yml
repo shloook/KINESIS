@@ -31,6 +31,14 @@ jobs:
             platform: linux
             arch: x64
             label: Linux (x64)
+          - os: ubuntu-24.04-arm
+            platform: linux
+            arch: arm64
+            label: Linux (arm64)
+          - os: windows-latest
+            platform: win
+            arch: x64
+            label: Windows (x64)
           - os: windows-latest
             platform: win
             arch: arm64
@@ -39,6 +47,11 @@ jobs:
             platform: mac
             arch: arm64
             label: macOS Apple Silicon (arm64)
+          # macOS Intel runner retires Nov 2027 (successor: macos-26-intel).
+          - os: macos-15-intel
+            platform: mac
+            arch: x64
+            label: macOS Intel (x64)
 
     steps:
       - name: Checkout repository
@@ -128,16 +141,33 @@ jobs:
             arch: x64
             cef_platform: linux64
             label: Linux (x64 · deb/AppImage)
+          - os: ubuntu-24.04-arm
+            platform: linux
+            arch: arm64
+            cef_platform: linuxarm64
+            label: Linux (arm64 · deb/AppImage)
           - os: windows-latest
             platform: win
             arch: x64
             cef_platform: windows64
             label: Windows (x64 · exe)
+          - os: windows-latest
+            platform: win
+            arch: arm64
+            cef_platform: windowsarm64
+            label: Windows (arm64 · exe)
           - os: macos-15
             platform: mac
             arch: arm64
             cef_platform: macosarm64
             label: macOS Apple Silicon (arm64 · dmg)
+          # macOS Intel runner retires Nov 2027 (successor: macos-26-intel).
+          # If restricted on your plan/org, switch to macos-26-intel or build x64 externally.
+          - os: macos-15-intel
+            platform: mac
+            arch: x64
+            cef_platform: macosx64
+            label: macOS Intel (x64 · dmg)
 
     steps:
       - name: Checkout repository
@@ -249,18 +279,28 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${{ steps.meta.outputs.version }}"
-          APP_DIR="release/chromium-linux-x64/Kinesis"
+          RELEASE_DATE="$(date -u +%Y-%m-%d)"
+          ARCH="${{ matrix.arch }}"
+          if [ "$ARCH" = "arm64" ]; then
+            DEB_ARCH="arm64"
+            APPIMAGE_ARCH="aarch64"
+          else
+            DEB_ARCH="amd64"
+            APPIMAGE_ARCH="x86_64"
+          fi
+          APP_DIR="release/chromium-linux-${ARCH}/Kinesis"
           mkdir -p dist-installers
 
           # .deb package
           DEB_STAGE="$RUNNER_TEMP/kinesis-deb"
           rm -rf "$DEB_STAGE"
           mkdir -p "$DEB_STAGE/DEBIAN" "$DEB_STAGE/opt/kinesis" "$DEB_STAGE/usr/bin" \
-            "$DEB_STAGE/usr/share/applications" "$DEB_STAGE/usr/share/icons/hicolor/512x512/apps"
+            "$DEB_STAGE/usr/share/applications" "$DEB_STAGE/usr/share/icons/hicolor/512x512/apps" \
+            "$DEB_STAGE/usr/share/metainfo"
           cp -a "$APP_DIR/." "$DEB_STAGE/opt/kinesis/"
           ln -s /opt/kinesis/Kinesis "$DEB_STAGE/usr/bin/kinesis"
           cp build/icon.png "$DEB_STAGE/usr/share/icons/hicolor/512x512/apps/kinesis.png"
-          cat > "$DEB_STAGE/usr/share/applications/kinesis.desktop" <<'EOF'
+          cat > "$DEB_STAGE/usr/share/applications/dev.kinesis.browser.desktop" <<'EOF'
           [Desktop Entry]
           Name=Kinesis
           Comment=Privacy-first modular developer browser
@@ -270,25 +310,27 @@ jobs:
           Type=Application
           Categories=Network;WebBrowser;Development;
           EOF
+          sed "s/version=\"[^\"]*\" date=\"[^\"]*\"/version=\"${VERSION}\" date=\"${RELEASE_DATE}\"/" \
+            build/dev.kinesis.browser.metainfo.xml > "$DEB_STAGE/usr/share/metainfo/dev.kinesis.browser.metainfo.xml"
           cat > "$DEB_STAGE/DEBIAN/control" <<EOF
           Package: kinesis-browser
           Version: ${VERSION}
           Section: web
           Priority: optional
-          Architecture: amd64
+          Architecture: ${DEB_ARCH}
           Maintainer: Kinesis Team <hello@kinesis.dev>
           Description: Privacy-first modular developer browser
           EOF
-          dpkg-deb --build --root-owner-group "$DEB_STAGE" "dist-installers/Kinesis-${VERSION}-amd64.deb"
+          dpkg-deb --build --root-owner-group "$DEB_STAGE" "dist-installers/Kinesis-${VERSION}-${DEB_ARCH}.deb"
 
           # .AppImage package (extract-and-run avoids requiring FUSE on runners)
           APPIMAGE_DIR="$RUNNER_TEMP/Kinesis.AppDir"
           rm -rf "$APPIMAGE_DIR"
-          mkdir -p "$APPIMAGE_DIR/usr/bin" "$APPIMAGE_DIR/usr/lib/kinesis"
+          mkdir -p "$APPIMAGE_DIR/usr/bin" "$APPIMAGE_DIR/usr/lib/kinesis" "$APPIMAGE_DIR/usr/share/metainfo"
           cp -a "$APP_DIR/." "$APPIMAGE_DIR/usr/lib/kinesis/"
           cp build/icon.png "$APPIMAGE_DIR/kinesis.png"
           ln -s kinesis.png "$APPIMAGE_DIR/.DirIcon"
-          cat > "$APPIMAGE_DIR/kinesis.desktop" <<'EOF'
+          cat > "$APPIMAGE_DIR/dev.kinesis.browser.desktop" <<'EOF'
           [Desktop Entry]
           Name=Kinesis
           Comment=Privacy-first modular developer browser
@@ -298,16 +340,18 @@ jobs:
           Type=Application
           Categories=Network;WebBrowser;Development;
           EOF
+          cp "$DEB_STAGE/usr/share/metainfo/dev.kinesis.browser.metainfo.xml" \
+            "$APPIMAGE_DIR/usr/share/metainfo/dev.kinesis.browser.metainfo.xml"
           cat > "$APPIMAGE_DIR/AppRun" <<'EOF'
           #!/bin/sh
           HERE="$(dirname "$(readlink -f "$0")")"
           exec "$HERE/usr/lib/kinesis/Kinesis" "$@"
           EOF
           chmod 0755 "$APPIMAGE_DIR/AppRun"
-          APPIMAGE_TOOL="$RUNNER_TEMP/appimagetool-x86_64.AppImage"
-          curl -fL --retry 3 "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage" -o "$APPIMAGE_TOOL"
+          APPIMAGE_TOOL="$RUNNER_TEMP/appimagetool-${APPIMAGE_ARCH}.AppImage"
+          curl -fL --retry 3 "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${APPIMAGE_ARCH}.AppImage" -o "$APPIMAGE_TOOL"
           chmod 0755 "$APPIMAGE_TOOL"
-          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGE_TOOL" "$APPIMAGE_DIR" "dist-installers/Kinesis-${VERSION}-x86_64.AppImage"
+          ARCH="${APPIMAGE_ARCH}" APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGE_TOOL" "$APPIMAGE_DIR" "dist-installers/Kinesis-${VERSION}-${APPIMAGE_ARCH}.AppImage"
 
       - name: Package Windows installer (exe)
         if: matrix.platform == 'win'
@@ -320,8 +364,8 @@ jobs:
             choco install nsis -y --no-progress
             $env:PATH += ";C:\Program Files (x86)\NSIS"
           }
-          $outFile = (Resolve-Path "dist-installers").Path + "\Kinesis-$version-x64-setup.exe"
-          $srcDir = (Resolve-Path "release\chromium-win-x64\Kinesis").Path
+          $outFile = (Resolve-Path "dist-installers").Path + "\Kinesis-$version-${{ matrix.arch }}-setup.exe"
+          $srcDir = (Resolve-Path "release\chromium-win-${{ matrix.arch }}\Kinesis").Path
           $nsi = @'
           !define APP_NAME "Kinesis"
           !define APP_VERSION "__VERSION__"
@@ -366,9 +410,9 @@ jobs:
           DMG_STAGE="$RUNNER_TEMP/kinesis-dmg"
           rm -rf "$DMG_STAGE"
           mkdir -p "$DMG_STAGE" dist-installers
-          cp -R "release/chromium-mac-arm64/Kinesis.app" "$DMG_STAGE/"
+          cp -R "release/chromium-mac-${{ matrix.arch }}/Kinesis.app" "$DMG_STAGE/"
           ln -s /Applications "$DMG_STAGE/Applications"
-          hdiutil create -volname "Kinesis" -srcfolder "$DMG_STAGE" -ov -format UDZO "dist-installers/Kinesis-${VERSION}-arm64.dmg"
+          hdiutil create -volname "Kinesis" -srcfolder "$DMG_STAGE" -ov -format UDZO "dist-installers/Kinesis-${VERSION}-${{ matrix.arch }}.dmg"
 
       - name: Upload built installers
         uses: actions/upload-artifact@v7
