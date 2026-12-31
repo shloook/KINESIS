@@ -43,6 +43,7 @@ jobs:
             platform: win
             arch: arm64
             label: Windows (arm64)
+          # Native Apple Silicon ARM64 (macos-14 retired Nov 2, 2026; jobs won't start on macos-14).
           - os: macos-15
             platform: mac
             arch: arm64
@@ -63,7 +64,25 @@ jobs:
           node-version: 22
           cache: 'npm'
 
+      - name: Configure macOS toolchain paths
+        if: matrix.platform == 'mac'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -d /opt/homebrew/bin ]; then
+            echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
+          elif [ -d /usr/local/bin ]; then
+            echo "/usr/local/bin" >> "$GITHUB_PATH"
+          fi
+          echo "arch=$(uname -m)"
+          xcodebuild -version
+          cmake --version
+          python3 --version
+
       - name: Install npm dependencies
+        timeout-minutes: 15
+        env:
+          npm_config_fetch_retries: 5
         run: npm ci
 
       - name: Check CMake ARM64 flag guards
@@ -156,6 +175,7 @@ jobs:
             arch: arm64
             cef_platform: windowsarm64
             label: Windows (arm64 · exe)
+          # Native Apple Silicon ARM64 (macos-14 retired Nov 2, 2026; jobs won't start on macos-14).
           - os: macos-15
             platform: mac
             arch: arm64
@@ -197,7 +217,25 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build pkg-config libx11-dev libsecret-1-dev libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 libpango-1.0-0 libcairo2 xvfb dpkg-dev
 
+      - name: Configure macOS toolchain paths
+        if: matrix.platform == 'mac'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -d /opt/homebrew/bin ]; then
+            echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
+          elif [ -d /usr/local/bin ]; then
+            echo "/usr/local/bin" >> "$GITHUB_PATH"
+          fi
+          echo "arch=$(uname -m)"
+          xcodebuild -version
+          cmake --version
+          python3 --version
+
       - name: Install npm dependencies
+        timeout-minutes: 15
+        env:
+          npm_config_fetch_retries: 5
         run: npm ci
 
       - name: Build renderer assets
@@ -205,6 +243,7 @@ jobs:
 
       - name: Build icons & voice helper (macOS)
         if: matrix.platform == 'mac'
+        timeout-minutes: 15
         run: npm run build:icons && npm run build:voice
 
       - name: Cache CEF minimal binary distribution
@@ -218,6 +257,7 @@ jobs:
 
       - name: Download official CEF minimal binary distribution
         if: steps.cache-cef.outputs.cache-hit != 'true'
+        timeout-minutes: 30
         shell: bash
         run: |
           set -euo pipefail
@@ -254,6 +294,7 @@ jobs:
 
       - name: Build macOS CEF bundle
         if: matrix.platform == 'mac'
+        timeout-minutes: 60
         env:
           KINESIS_ARCH: ${{ matrix.arch }}
           KINESIS_DOWNLOAD_NODE: "1"
