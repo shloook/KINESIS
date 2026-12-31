@@ -237,15 +237,20 @@ export class PluginManager {
       const parsed = JSON.parse(rawText) as Record<string, unknown>;
 
       // Optional file-based CSS / script references inside the plugin folder
+      const resolvedFolder = path.resolve(folderPath);
+      const isInsideFolder = (target: string): boolean => {
+        const rel = path.relative(resolvedFolder, target);
+        return Boolean(rel) && !rel.startsWith('..') && !path.isAbsolute(rel);
+      };
       if (typeof parsed.cssFile === 'string') {
-        const cssPath = path.resolve(folderPath, parsed.cssFile);
-        if (cssPath.startsWith(path.resolve(folderPath)) && fs.existsSync(cssPath)) {
+        const cssPath = path.resolve(resolvedFolder, parsed.cssFile);
+        if (isInsideFolder(cssPath) && fs.existsSync(cssPath)) {
           parsed.css = fs.readFileSync(cssPath, 'utf-8');
         }
       }
       if (typeof parsed.scriptFile === 'string') {
-        const scriptPath = path.resolve(folderPath, parsed.scriptFile);
-        if (scriptPath.startsWith(path.resolve(folderPath)) && fs.existsSync(scriptPath)) {
+        const scriptPath = path.resolve(resolvedFolder, parsed.scriptFile);
+        if (isInsideFolder(scriptPath) && fs.existsSync(scriptPath)) {
           parsed.contentScript = fs.readFileSync(scriptPath, 'utf-8');
         }
       }

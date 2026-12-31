@@ -12,6 +12,7 @@ endif()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+option(KINESIS_ALLOW_TEST_ENV "Allow KINESIS_MOCK_KEYCHAIN and KINESIS_SMOKE_TEST env overrides" OFF)
 if(APPLE)
   set(CMAKE_OBJCXX_STANDARD 20)
   set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
@@ -109,6 +110,9 @@ if(APPLE)
     "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CEF_ROOT}"
   )
+  if(KINESIS_ALLOW_TEST_ENV)
+    target_compile_definitions(KinesisCef PRIVATE KINESIS_ALLOW_TEST_ENV=1)
+  endif()
 
   target_compile_options(KinesisCef PRIVATE
     -fobjc-arc
@@ -179,6 +183,9 @@ elseif(WIN32)
     "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CEF_ROOT}"
   )
+  if(KINESIS_ALLOW_TEST_ENV)
+    target_compile_definitions(Kinesis PRIVATE KINESIS_ALLOW_TEST_ENV=1)
+  endif()
 
   target_link_libraries(Kinesis PRIVATE
     libcef_lib
@@ -240,6 +247,9 @@ else()
     "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CEF_ROOT}"
   )
+  if(KINESIS_ALLOW_TEST_ENV)
+    target_compile_definitions(Kinesis PRIVATE KINESIS_ALLOW_TEST_ENV=1)
+  endif()
 
   target_link_libraries(Kinesis PRIVATE
     libcef_lib

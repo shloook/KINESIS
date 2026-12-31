@@ -5,7 +5,10 @@ import { execFileSync } from 'node:child_process';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
-const releaseWorkflowPath = path.join(rootDir, '.github', 'workflows', 'release.yml');
+const workflowPaths = [
+  path.join(rootDir, '.github', 'workflows', 'release.yml'),
+  path.join(rootDir, '.github', 'workflows', 'ci.yml'),
+];
 const gitmodulesPath = path.join(rootDir, '.gitmodules');
 
 const REQUIRED_PLATFORMS = [
@@ -20,16 +23,21 @@ const REQUIRED_PLATFORMS = [
 const shouldWrite = process.argv.includes('--write');
 const checkSubmodules = process.argv.includes('--submodules');
 
-function readCurrentCefVersion() {
-  const yml = fs.readFileSync(releaseWorkflowPath, 'utf8');
-  const match = yml.match(/^\s*CEF_VERSION:\s*"([^"]+)"/m);
-  if (!match) {
-    throw new Error('Could not locate CEF_VERSION in .github/workflows/release.yml');
-  }
-  return { yml, version: match[1] };
+function readWorkflowCefVersions() {
+  return workflowPaths.map((filePath) => {
+    const yml = fs.readFileSync(filePath, 'utf8');
+    const match = yml.match(/^\s*CEF_VERSION:\s*"([^"]+)"/m);
+    if (!match) {
+      throw new Error(`Could not locate CEF_VERSION in ${path.relative(rootDir, filePath)}`);
+    }
+    return { filePath, relPath: path.relative(rootDir, filePath), yml, version: match[1] };
+  });
 }
 
 function findLatestStableCrossPlatformCef(indexData) {
+  const isSupportedMinimal = (f) =>
+    f && f.type === 'minimal' && typeof f.name === 'string' && f.name.endsWith('.tar.xz');
+
   const perPlatformVersions = new Map();
   for (const plat of REQUIRED_PLATFORMS) {
     const platEntry = indexData[plat];
@@ -43,13 +51,13 @@ function findLatestStableCrossPlatformCef(indexData) {
           v.channel === 'stable' &&
           typeof v.cef_version === 'string' &&
           Array.isArray(v.files) &&
-          v.files.some((f) => f.type === 'minimal')
+          v.files.some(isSupportedMinimal)
       )
       .map((v) => v.cef_version);
     perPlatformVersions.set(plat, new Set(stableMinimal));
   }
 
-  // Pick the newest stable macosarm64 version that exists as minimal on all 6 target platforms.
+  // Pick the newest stable macosarm64 version available as .tar.xz minimal on all 6 target platforms.
   const ordered = indexData.macosarm64.versions
     .filter((v) => v && v.channel === 'stable' && typeof v.cef_version === 'string')
     .map((v) => v.cef_version);
@@ -60,7 +68,7 @@ function findLatestStableCrossPlatformCef(indexData) {
     );
     if (availableEverywhere) return candidate;
   }
-  throw new Error('No stable CEF minimal version available across all 6 target platforms.');
+  throw new Error('No stable CEF minimal .tar.xz version available across all 6 target platforms.');
 }
 
 function syncSubmodulesIfPresent() {
@@ -91,8 +99,10 @@ function syncSubmodulesIfPresent() {
 }
 
 async function main() {
-  const { yml, version: currentVersion } = readCurrentCefVersion();
-  console.log(`Current pinned CEF_VERSION: ${currentVersion}`);
+  const workflows = readWorkflowCefVersions();
+  for (const wf of workflows) {
+    console.log(`Current pinned CEF_VERSION (${wf.relPath}): ${wf.version}`);
+  }
 
   if (checkSubmodules) {
     syncSubmodulesIfPresent();
@@ -107,22 +117,27 @@ async function main() {
   const latestVersion = findLatestStableCrossPlatformCef(indexData);
   console.log(`Latest cross-platform stable CEF_VERSION: ${latestVersion}`);
 
-  if (latestVersion === currentVersion) {
-    console.log('CEF_VERSION is already up to date across all 6 platforms.');
+  const outdated = workflows.filter((wf) => wf.version !== latestVersion);
+  if (outdated.length === 0) {
+    console.log('CEF_VERSION is already up to date in all workflow files across all 6 platforms.');
     return;
   }
 
   if (!shouldWrite) {
-    console.log(`Update available: ${currentVersion} -> ${latestVersion} (run with --write to apply).`);
+    for (const wf of outdated) {
+      console.log(`Update available (${wf.relPath}): ${wf.version} -> ${latestVersion} (run with --write to apply).`);
+    }
     return;
   }
 
-  const updated = yml.replace(
-    /^(\s*CEF_VERSION:\s*)"[^"]+"/m,
-    `$1"${latestVersion}"`
-  );
-  fs.writeFileSync(releaseWorkflowPath, updated, 'utf8');
-  console.log(`Updated .github/workflows/release.yml to CEF_VERSION="${latestVersion}".`);
+  for (const wf of outdated) {
+    const updated = wf.yml.replace(
+      /^(\s*CEF_VERSION:\s*)"[^"]+"/m,
+      `$1"${latestVersion}"`
+    );
+    fs.writeFileSync(wf.filePath, updated, 'utf8');
+    console.log(`Updated ${wf.relPath} to CEF_VERSION="${latestVersion}".`);
+  }
 }
 
 main().catch((err) => {

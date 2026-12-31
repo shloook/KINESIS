@@ -230,7 +230,10 @@ bool KinesisClient::OnBeforePopup(CefRefPtr<CefBrowser> browser,
                                   CefRefPtr<CefDictionaryValue>& extra_info,
                                   bool* no_javascript_access) {
   if (cb_ && (!alive_ || alive_->load()) && !target_url.empty()) {
-    cb_->OnOpenUrlInNewTab(workspaceId_, target_url);
+    const std::string lower = ToLowerASCII(target_url.ToString());
+    if (lower.rfind("http://", 0) == 0 || lower.rfind("https://", 0) == 0) {
+      cb_->OnOpenUrlInNewTab(workspaceId_, target_url);
+    }
   }
   return true;  // Route popups cleanly into managed Kinesis tabs
 }
@@ -344,12 +347,33 @@ bool KinesisClient::OnShowPermissionPrompt(
       tabId_, isShell_, requesting_origin.ToString(), requested_permissions, callback);
 }
 
+bool KinesisClient::OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
+                                   CefRefPtr<CefFrame> frame,
+                                   CefRefPtr<CefRequest> request,
+                                   bool user_gesture,
+                                   bool is_redirect) {
+  if (!isShell_ && browser && request && browser->GetMainFrame()) {
+    const std::string targetLower = ToLowerASCII(request->GetURL().ToString());
+    const std::string currentLower = ToLowerASCII(browser->GetMainFrame()->GetURL().ToString());
+    const bool currentIsRemote =
+        currentLower.rfind("http://", 0) == 0 || currentLower.rfind("https://", 0) == 0;
+    if (currentIsRemote && targetLower.rfind("file:", 0) == 0) {
+      return true;  // Block remote web origins from navigating to local file:// URLs.
+    }
+  }
+  return false;
+}
+
 bool KinesisClient::OnOpenURLFromTab(CefRefPtr<CefBrowser> browser,
                                      CefRefPtr<CefFrame> frame,
                                      const CefString& target_url,
                                      CefRequestHandler::WindowOpenDisposition target_disposition,
                                      bool user_gesture) {
   if (cb_ && (!alive_ || alive_->load()) && !isShell_ && !target_url.empty()) {
+    const std::string lower = ToLowerASCII(target_url.ToString());
+    if (lower.rfind("http://", 0) != 0 && lower.rfind("https://", 0) != 0) {
+      return true;  // Block file://, javascript:, data:, and custom schemes from remote tabs.
+    }
     if (target_disposition == CEF_WOD_NEW_FOREGROUND_TAB ||
         target_disposition == CEF_WOD_NEW_BACKGROUND_TAB ||
         target_disposition == CEF_WOD_NEW_POPUP ||

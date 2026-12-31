@@ -5,6 +5,9 @@
 #include "kinesis_platform.h"
 
 #include <cstdlib>
+#include <string>
+
+#include "include/cef_version.h"
 
 namespace kinesis {
 namespace platform {
@@ -48,7 +51,7 @@ std::string FindNodeExecutable(const std::string& resourcesDir) {
 }
 
 std::string LoadOrCreateOsVaultKeyBase64(const std::string& /*userDataDir*/, bool skipVault) {
-#if defined(__APPLE__)
+#if defined(__APPLE__) && (defined(KINESIS_ALLOW_TEST_ENV) || !defined(NDEBUG))
   const char* envMockKc = std::getenv("KINESIS_MOCK_KEYCHAIN");
   if (skipVault || (envMockKc && std::string(envMockKc) == "1")) return "";
 #else
@@ -122,7 +125,8 @@ std::vector<std::string> GetSystemPrinters() {
 }
 
 std::string GetDefaultUserAgent() {
-  return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
+  return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" +
+         std::to_string(CHROME_VERSION_MAJOR) + ".0.0.0 Safari/537.36";
 }
 
 std::string GetExecutableDir() {

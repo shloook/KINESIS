@@ -2,6 +2,8 @@
 
 #if defined(_WIN32)
 
+#include "include/cef_version.h"
+
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -184,7 +186,8 @@ std::vector<std::string> GetSystemPrinters() {
 }
 
 std::string GetDefaultUserAgent() {
-  return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
+  return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" +
+         std::to_string(CHROME_VERSION_MAJOR) + ".0.0.0 Safari/537.36";
 }
 
 std::string GetExecutableDir() {

@@ -1194,9 +1194,9 @@ test('global design system: solid non-glass surfaces, no outer glow, sharp Quick
   assert.ok(cefClientMm.includes('"Sec-GPC"'));
   assert.ok(cefClientMm.includes('"Sec-CH-UA"'));
   assert.ok(cefMainMm.includes('platform::GetDefaultUserAgent()'));
-  assert.ok(fs.readFileSync(path.resolve('native/kinesis-cef/platform_mac.mm'), 'utf8').includes('Chrome/134.0.0.0'));
-  assert.ok(fs.readFileSync(path.resolve('native/kinesis-cef/platform_win.cpp'), 'utf8').includes('Chrome/134.0.0.0'));
-  assert.ok(fs.readFileSync(path.resolve('native/kinesis-cef/platform_linux.cpp'), 'utf8').includes('Chrome/134.0.0.0'));
+  assert.ok(fs.readFileSync(path.resolve('native/kinesis-cef/platform_mac.mm'), 'utf8').includes('CHROME_VERSION_MAJOR'));
+  assert.ok(fs.readFileSync(path.resolve('native/kinesis-cef/platform_win.cpp'), 'utf8').includes('CHROME_VERSION_MAJOR'));
+  assert.ok(fs.readFileSync(path.resolve('native/kinesis-cef/platform_linux.cpp'), 'utf8').includes('CHROME_VERSION_MAJOR'));
   assert.ok(cefMainMm.includes('ShouldBlockThirdPartyCookie'));
 
   // Icon-only workspace tinting (no vertical sidebar bar)

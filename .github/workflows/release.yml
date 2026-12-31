@@ -98,8 +98,19 @@ jobs:
           set -euo pipefail
           mkdir -p third_party/cef
           ENCODED_VER="${CEF_VERSION//+/%2B}"
+          BASE_URL="https://cef-builds.spotifycdn.com/cef_binary_${ENCODED_VER}_${{ matrix.cef_platform }}_minimal.tar.xz"
           ARCHIVE="cef_binary_${CEF_VERSION}_${{ matrix.cef_platform }}_minimal.tar.xz"
-          curl -fL --retry 3 "https://cef-builds.spotifycdn.com/cef_binary_${ENCODED_VER}_${{ matrix.cef_platform }}_minimal.tar.xz" -o "third_party/cef/${ARCHIVE}"
+          curl -fL --retry 3 "${BASE_URL}" -o "third_party/cef/${ARCHIVE}"
+          EXPECTED_SHA256="$(curl -fsSL --retry 3 "${BASE_URL}.sha256" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+          if [[ ! "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Invalid SHA-256 checksum fetched from ${BASE_URL}.sha256"
+            exit 1
+          fi
+          if command -v sha256sum >/dev/null 2>&1; then
+            echo "${EXPECTED_SHA256} *third_party/cef/${ARCHIVE}" | sha256sum -c -
+          else
+            echo "${EXPECTED_SHA256} *third_party/cef/${ARCHIVE}" | shasum -a 256 -c -
+          fi
           tar -xJf "third_party/cef/${ARCHIVE}" -C third_party/cef
           rm -f "third_party/cef/${ARCHIVE}"
 
@@ -177,12 +188,31 @@ jobs:
         run: |
           set -euo pipefail
           SMOKE_DIR="$RUNNER_TEMP/kinesis-smoke"
-          rm -rf "$SMOKE_DIR"
+          SMOKE_APP="$RUNNER_TEMP/kinesis-smoke-app/Kinesis.app"
+          trap 'rm -rf "$SMOKE_DIR" "$RUNNER_TEMP/kinesis-smoke-app"' EXIT
+          rm -rf "$SMOKE_DIR" "$RUNNER_TEMP/kinesis-smoke-app"
+          mkdir -p "$RUNNER_TEMP/kinesis-smoke-app"
+          cp -R "${{ matrix.artifact_path }}" "$SMOKE_APP"
+          # Build a temporary test-env-enabled binary; never modify the uploaded Release artifact.
+          if [ "${{ matrix.arch }}" = "arm64" ]; then
+            BUILD_DIR="third_party/cef-build"
+          else
+            BUILD_DIR="third_party/cef-build-mac-${{ matrix.arch }}"
+          fi
+          cmake -B "$BUILD_DIR" -DKINESIS_ALLOW_TEST_ENV=ON
+          cmake --build "$BUILD_DIR" --config Release --target KinesisCef --parallel 8
+          cp "$BUILD_DIR/out/KinesisCef" "$SMOKE_APP/Contents/MacOS/Kinesis"
+          chmod 755 "$SMOKE_APP/Contents/MacOS/Kinesis"
+          if [ -f "build/entitlements.mac.plist" ]; then
+            codesign --force --sign - --entitlements "build/entitlements.mac.plist" "$SMOKE_APP"
+          else
+            codesign --force --sign - "$SMOKE_APP"
+          fi
           LOG_FILE="$RUNNER_TEMP/kinesis-smoke.log"
           RC=0
           KINESIS_SMOKE_TEST=1 KINESIS_MOCK_KEYCHAIN=1 KINESIS_USER_DATA_DIR="$SMOKE_DIR" \
             perl -e 'alarm 60; exec @ARGV' -- \
-            "${{ matrix.artifact_path }}/Contents/MacOS/Kinesis" >"$LOG_FILE" 2>&1 || RC=$?
+            "$SMOKE_APP/Contents/MacOS/Kinesis" >"$LOG_FILE" 2>&1 || RC=$?
           cat "$LOG_FILE" || true
           if [ "$RC" -ne 0 ]; then
             echo "::error::macOS smoke test exited with code $RC"
@@ -200,10 +230,24 @@ jobs:
         run: |
           set -euo pipefail
           SMOKE_DIR="$RUNNER_TEMP/kinesis-smoke"
-          rm -rf "$SMOKE_DIR"
+          SMOKE_APP="$RUNNER_TEMP/kinesis-smoke-app"
+          trap 'rm -rf "$SMOKE_DIR" "$SMOKE_APP"' EXIT
+          rm -rf "$SMOKE_DIR" "$SMOKE_APP"
+          cp -a "${{ matrix.artifact_path }}" "$SMOKE_APP"
+          # Confirm chrome-sandbox is packaged with the setuid bit (root ownership is applied by .deb).
+          test -f "$SMOKE_APP/chrome-sandbox"
+          test -u "$SMOKE_APP/chrome-sandbox"
+          # Build a temporary test-env-enabled binary; never modify the uploaded Release artifact.
+          BUILD_DIR="third_party/cef-build-linux-${{ matrix.arch }}"
+          cmake -B "$BUILD_DIR" -DKINESIS_ALLOW_TEST_ENV=ON
+          cmake --build "$BUILD_DIR" --config Release --target Kinesis --parallel
+          cp "$BUILD_DIR/out/Kinesis" "$SMOKE_APP/Kinesis"
+          chmod 755 "$SMOKE_APP/Kinesis"
           LOG_FILE="$RUNNER_TEMP/kinesis-smoke.log"
-          xvfb-run -a env KINESIS_SMOKE_TEST=1 KINESIS_MOCK_KEYCHAIN=1 KINESIS_USER_DATA_DIR="$SMOKE_DIR" \
-            timeout 60 "${{ matrix.artifact_path }}/Kinesis" >"$LOG_FILE" 2>&1
+          # Ubuntu 24.04 AppArmor restricts unprivileged userns and runner copies are non-root, so
+          # disable the sandbox strictly inside this headless CI smoke test (release default stays ON).
+          xvfb-run -a env KINESIS_SMOKE_TEST=1 KINESIS_MOCK_KEYCHAIN=1 KINESIS_DISABLE_SANDBOX=1 KINESIS_USER_DATA_DIR="$SMOKE_DIR" \
+            timeout 60 "$SMOKE_APP/Kinesis" >"$LOG_FILE" 2>&1
           cat "$LOG_FILE"
           grep -q "KINESIS_CROSS_SMOKE_OK" "$LOG_FILE"
 
@@ -213,30 +257,76 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $smokeDir = Join-Path $env:RUNNER_TEMP "kinesis-smoke"
+          $smokeApp = Join-Path $env:RUNNER_TEMP "kinesis-smoke-app"
           if (Test-Path $smokeDir) { Remove-Item -Recurse -Force $smokeDir }
-          $outLog = Join-Path $env:RUNNER_TEMP "kinesis-smoke.out.log"
-          $errLog = Join-Path $env:RUNNER_TEMP "kinesis-smoke.err.log"
-          $exe = Join-Path "${{ matrix.artifact_path }}" "Kinesis.exe"
-          $env:KINESIS_SMOKE_TEST = "1"
-          $env:KINESIS_MOCK_KEYCHAIN = "1"
-          $env:KINESIS_USER_DATA_DIR = $smokeDir
-          $proc = Start-Process -FilePath $exe -PassThru -NoNewWindow `
-            -RedirectStandardOutput $outLog -RedirectStandardError $errLog
-          if (-not $proc.WaitForExit(60000)) {
-            $proc.Kill()
-            if (Test-Path $outLog) { Get-Content $outLog }
+          if (Test-Path $smokeApp) { Remove-Item -Recurse -Force $smokeApp }
+          try {
+            Copy-Item -Recurse -Path "${{ matrix.artifact_path }}" -Destination $smokeApp
+            # Build a temporary test-env-enabled binary; never modify the uploaded Release artifact.
+            $buildDir = "third_party/cef-build-win-${{ matrix.arch }}"
+            cmake -B $buildDir -DKINESIS_ALLOW_TEST_ENV=ON
+            if ($LASTEXITCODE -ne 0) { throw "cmake configure for smoke test failed with exit code $LASTEXITCODE" }
+            cmake --build $buildDir --config Release --target Kinesis --parallel
+            if ($LASTEXITCODE -ne 0) { throw "cmake build for smoke test failed with exit code $LASTEXITCODE" }
+            $builtExe = Join-Path $buildDir "out/Release/Kinesis.exe"
+            if (-not (Test-Path $builtExe)) { $builtExe = Join-Path $buildDir "out/Kinesis.exe" }
+            Copy-Item -Force -Path $builtExe -Destination (Join-Path $smokeApp "Kinesis.exe")
+            $outLog = Join-Path $env:RUNNER_TEMP "kinesis-smoke.out.log"
+            $errLog = Join-Path $env:RUNNER_TEMP "kinesis-smoke.err.log"
+            $exe = Join-Path $smokeApp "Kinesis.exe"
+            $env:KINESIS_SMOKE_TEST = "1"
+            $env:KINESIS_MOCK_KEYCHAIN = "1"
+            $env:KINESIS_USER_DATA_DIR = $smokeDir
+            $proc = Start-Process -FilePath $exe -PassThru -NoNewWindow `
+              -RedirectStandardOutput $outLog -RedirectStandardError $errLog
+            if (-not $proc.WaitForExit(60000)) {
+              $proc.Kill()
+              if (Test-Path $outLog) { Get-Content $outLog }
+              if (Test-Path $errLog) { Get-Content $errLog }
+              throw "Kinesis Windows smoke test timed out."
+            }
+            $out = if (Test-Path $outLog) { Get-Content $outLog -Raw } else { "" }
+            if ($out) { Write-Output $out }
             if (Test-Path $errLog) { Get-Content $errLog }
-            throw "Kinesis Windows smoke test timed out."
+            if ($proc.ExitCode -ne 0) {
+              throw "Kinesis Windows smoke test exited with code $($proc.ExitCode)."
+            }
+            if ($out -notmatch "KINESIS_CROSS_SMOKE_OK") {
+              throw "Missing KINESIS_CROSS_SMOKE_OK marker in smoke output."
+            }
+          } finally {
+            if (Test-Path $smokeDir) { Remove-Item -Recurse -Force $smokeDir }
+            if (Test-Path $smokeApp) { Remove-Item -Recurse -Force $smokeApp }
           }
-          $out = if (Test-Path $outLog) { Get-Content $outLog -Raw } else { "" }
-          if ($out) { Write-Output $out }
-          if (Test-Path $errLog) { Get-Content $errLog }
-          if ($proc.ExitCode -ne 0) {
-            throw "Kinesis Windows smoke test exited with code $($proc.ExitCode)."
-          }
-          if ($out -notmatch "KINESIS_CROSS_SMOKE_OK") {
-            throw "Missing KINESIS_CROSS_SMOKE_OK marker in smoke output."
-          }
+
+      - name: Generate SHA-256 checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module -e "
+          import crypto from 'node:crypto';
+          import fs from 'node:fs';
+          import path from 'node:path';
+          const root = process.env.ARTIFACT_PATH;
+          const files = [];
+          const walk = (p) => {
+            if (!fs.existsSync(p)) return;
+            const st = fs.statSync(p);
+            if (st.isDirectory()) {
+              for (const name of fs.readdirSync(p).sort()) walk(path.join(p, name));
+            } else {
+              files.push(p);
+            }
+          };
+          walk(root);
+          const lines = files.map((f) => {
+            const hash = crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
+            return hash + '  ' + f.replace(/\\\\/g, '/');
+          });
+          fs.writeFileSync('SHA256SUMS-${{ matrix.platform }}-${{ matrix.arch }}.txt', lines.join('\n') + '\n');
+          "
+        env:
+          ARTIFACT_PATH: ${{ matrix.artifact_path }}
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v7
@@ -245,4 +335,5 @@ jobs:
           path: |
             ${{ matrix.artifact_path }}
             dist/
+            SHA256SUMS-${{ matrix.platform }}-${{ matrix.arch }}.txt
           if-no-files-found: error

@@ -2,6 +2,8 @@
 
 #if defined(__linux__)
 
+#include "include/cef_version.h"
+
 #include <fcntl.h>
 #include <limits.h>
 #include <sys/stat.h>
@@ -208,7 +210,8 @@ std::vector<std::string> GetSystemPrinters() {
 }
 
 std::string GetDefaultUserAgent() {
-  return "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
+  return "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" +
+         std::to_string(CHROME_VERSION_MAJOR) + ".0.0.0 Safari/537.36";
 }
 
 std::string GetExecutableDir() {

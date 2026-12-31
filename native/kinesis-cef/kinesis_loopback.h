@@ -6,6 +6,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <mutex>
 #include <sstream>
@@ -146,6 +147,7 @@ class LoopbackStaticServer {
     hdr << "HTTP/1.1 " << status << "\r\n"
         << "Content-Type: " << mime << "\r\n"
         << "Content-Length: " << body.size() << "\r\n"
+        << "X-Content-Type-Options: nosniff\r\n"
         << "Cache-Control: no-store\r\n"
         << "Connection: close\r\n\r\n";
     std::string h = hdr.str();
@@ -214,10 +216,49 @@ class LoopbackStaticServer {
       CloseSocket(fd);
       return;
     }
+    std::string method = req.substr(0, sp1);
+    if (method != "GET" && method != "HEAD") {
+      SendResp(fd, "405 Method Not Allowed", "text/plain", "Method Not Allowed");
+      CloseSocket(fd);
+      return;
+    }
+
+    // Reject non-loopback Host headers to mitigate DNS-rebinding against the local shell server.
+    std::string hostHeader;
+    size_t hdrPos = req.find("\r\n");
+    while (hdrPos != std::string::npos) {
+      size_t lineStart = hdrPos + 2;
+      size_t lineEnd = req.find("\r\n", lineStart);
+      if (lineEnd == std::string::npos || lineEnd == lineStart) break;
+      std::string line = req.substr(lineStart, lineEnd - lineStart);
+      if (line.size() >= 5 && ToLowerASCII(line.substr(0, 5)) == "host:") {
+        size_t valStart = line.find_first_not_of(" \t", 5);
+        if (valStart != std::string::npos) hostHeader = ToLowerASCII(line.substr(valStart));
+        break;
+      }
+      hdrPos = lineEnd;
+    }
+    if (!hostHeader.empty()) {
+      const bool okIp = hostHeader == "127.0.0.1" || hostHeader.rfind("127.0.0.1:", 0) == 0;
+      const bool okName = hostHeader == "localhost" || hostHeader.rfind("localhost:", 0) == 0;
+      if (!okIp && !okName) {
+        SendResp(fd, "403 Forbidden", "text/plain", "Forbidden");
+        CloseSocket(fd);
+        return;
+      }
+    }
+
     std::string rawPath = req.substr(sp1 + 1, sp2 - sp1 - 1);
     size_t qpos = rawPath.find('?');
     if (qpos != std::string::npos) rawPath = rawPath.substr(0, qpos);
     rawPath = UrlDecode(rawPath);
+    if (rawPath.empty() || rawPath[0] != '/' ||
+        rawPath.find('\0') != std::string::npos ||
+        rawPath.find('\\') != std::string::npos) {
+      SendResp(fd, "403 Forbidden", "text/plain", "Forbidden");
+      CloseSocket(fd);
+      return;
+    }
 
     if (smokeMode_ && rawPath == "/__kinesis_smoke.pdf") {
       std::string pdf = "%PDF-1.4\n";
@@ -263,30 +304,65 @@ class LoopbackStaticServer {
     }
 
     std::string filePath;
+    std::string baseDir;
     if (rawPath.rfind("/__kinesis_media/", 0) == 0) {
       std::string name = rawPath.substr(std::strlen("/__kinesis_media/"));
-      auto slash = name.rfind('/');
-      if (slash != std::string::npos) name = name.substr(slash + 1);
-      filePath = mediaDir_ + "/" + name;
-    } else {
-      std::string clean = (rawPath == "/") ? "index.html" : rawPath.substr(1);
-      if (clean.find("..") != std::string::npos) {
+      if (name.empty() || name.find('/') != std::string::npos ||
+          name.find('\\') != std::string::npos || name.find("..") != std::string::npos) {
         SendResp(fd, "403 Forbidden", "text/plain", "Forbidden");
         CloseSocket(fd);
         return;
       }
+      baseDir = mediaDir_;
+      filePath = mediaDir_ + "/" + name;
+    } else {
+      std::string clean = (rawPath == "/") ? "index.html" : rawPath.substr(1);
+      if (clean.find("..") != std::string::npos || clean.find('\\') != std::string::npos) {
+        SendResp(fd, "403 Forbidden", "text/plain", "Forbidden");
+        CloseSocket(fd);
+        return;
+      }
+      baseDir = distDir_;
       filePath = distDir_ + "/" + clean;
     }
 
-    std::ifstream ifs(filePath, std::ios::binary);
+    // Enforce canonical directory containment (blocks symlinks, encoded traversal, and prefix collisions).
+    std::error_code ec;
+    const auto canonBase = std::filesystem::weakly_canonical(std::filesystem::path(baseDir), ec);
+    if (ec) {
+      SendResp(fd, "404 Not Found", "text/plain", "Not Found");
+      CloseSocket(fd);
+      return;
+    }
+    const auto canonTarget = std::filesystem::weakly_canonical(std::filesystem::path(filePath), ec);
+    if (ec || std::filesystem::is_directory(canonTarget, ec)) {
+      SendResp(fd, "404 Not Found", "text/plain", "Not Found");
+      CloseSocket(fd);
+      return;
+    }
+    const auto rel = canonTarget.lexically_relative(canonBase);
+    if (rel.empty() || rel.is_absolute()) {
+      SendResp(fd, "403 Forbidden", "text/plain", "Forbidden");
+      CloseSocket(fd);
+      return;
+    }
+    for (const auto& part : rel) {
+      if (part == "..") {
+        SendResp(fd, "403 Forbidden", "text/plain", "Forbidden");
+        CloseSocket(fd);
+        return;
+      }
+    }
+
+    std::ifstream ifs(canonTarget, std::ios::binary);
     if (!ifs) {
       SendResp(fd, "404 Not Found", "text/plain", "Not Found");
       CloseSocket(fd);
       return;
     }
     std::ostringstream ss;
-    ss << ifs.rdbuf();
-    SendResp(fd, "200 OK", MimeForExt(filePath), ss.str());
+    if (method == "GET") ss << ifs.rdbuf();
+    SendResp(fd, "200 OK", MimeForExt(canonTarget.string()), ss.str());
     CloseSocket(fd);
   }
 

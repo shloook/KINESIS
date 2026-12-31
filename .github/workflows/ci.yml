@@ -264,8 +264,19 @@ jobs:
           rm -rf third_party/cef
           mkdir -p third_party/cef
           ENCODED_VER="${CEF_VERSION//+/%2B}"
+          BASE_URL="https://cef-builds.spotifycdn.com/cef_binary_${ENCODED_VER}_${{ matrix.cef_platform }}_minimal.tar.xz"
           ARCHIVE="cef_binary_${CEF_VERSION}_${{ matrix.cef_platform }}_minimal.tar.xz"
-          curl -fL --retry 3 "https://cef-builds.spotifycdn.com/cef_binary_${ENCODED_VER}_${{ matrix.cef_platform }}_minimal.tar.xz" -o "third_party/cef/${ARCHIVE}"
+          curl -fL --retry 3 "${BASE_URL}" -o "third_party/cef/${ARCHIVE}"
+          EXPECTED_SHA256="$(curl -fsSL --retry 3 "${BASE_URL}.sha256" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+          if [[ ! "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Invalid SHA-256 checksum fetched from ${BASE_URL}.sha256"
+            exit 1
+          fi
+          if command -v sha256sum >/dev/null 2>&1; then
+            echo "${EXPECTED_SHA256} *third_party/cef/${ARCHIVE}" | sha256sum -c -
+          else
+            echo "${EXPECTED_SHA256} *third_party/cef/${ARCHIVE}" | shasum -a 256 -c -
+          fi
           tar -xJf "third_party/cef/${ARCHIVE}" -C third_party/cef
           rm -f "third_party/cef/${ARCHIVE}"
 
@@ -547,10 +558,37 @@ jobs:
           done
           echo "has_assets=true" >> "$GITHUB_OUTPUT"
 
+      - name: Generate SHA-256 checksums
+        if: steps.check-assets.outputs.has_assets == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -f release-assets/SHA256SUMS.txt
+          (
+            cd release-assets
+            sha256sum -- * > SHA256SUMS.txt
+          )
+          cat release-assets/SHA256SUMS.txt
+
       - name: Publish release assets
         if: steps.check-assets.outputs.has_assets == 'true'
         uses: softprops/action-gh-release@v3
         with:
           files: release-assets/*
+          prerelease: true
           generate_release_notes: true
           fail_on_unmatched_files: false
+          body: |
+            > **Beta Release:** Verify downloaded installers against the attached `SHA256SUMS.txt` manifest before running.
+
+            ### Security & Packaging Updates
+            - Chromium/CEF sandbox enabled by default on macOS and Linux (`KINESIS_DISABLE_SANDBOX=1` opt-out for restricted environments such as `nosuid` AppImages or Ubuntu 24.04 AppArmor userns limits).
+            - macOS helper processes initialize `CefScopedSandboxContext` prior to loading CEF.
+            - Remote `http(s)` tabs are blocked from navigating to or probing `file://` URLs.
+            - `KINESIS_MOCK_KEYCHAIN` and `KINESIS_SMOKE_TEST` overrides are compiled out of Release builds (`KINESIS_ALLOW_TEST_ENV=OFF`).
+            - Inbound CEF archive downloads are verified against official Spotify CDN `.sha256` checksums before extraction.
+            - Release artifacts include `SHA256SUMS.txt`.
+
+            ### Post-Beta Items
+            - Windows sandbox bootstrap refactoring (migrating from standalone executable to CEF M138+ `bootstrap.exe` + client DLL exporting `RunWinMain`).
+            - Full custom folder/script extension execution (built-in SDK plugins work; Chrome/MV3 `.crx` WebExtensions are not supported).

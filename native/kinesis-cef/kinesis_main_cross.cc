@@ -938,6 +938,8 @@ class CrossHostController : public HostBridgeCallbacks {
   }
 
   void OnOpenUrlInNewTab(const std::string& workspaceId, const std::string& url) override {
+    const std::string lower = ToLowerASCII(url);
+    if (lower.rfind("http://", 0) != 0 && lower.rfind("https://", 0) != 0) return;
     auto rpc = CefDictionaryValue::Create();
     rpc->SetInt("id", 900000 + static_cast<int>(std::rand() % 99999));
     rpc->SetString("method", "tabs.create");
@@ -945,6 +947,7 @@ class CrossHostController : public HostBridgeCallbacks {
     args->SetString(0, url);
     auto opts = CefDictionaryValue::Create();
     opts->SetString("workspaceId", workspaceId);
+    opts->SetBool("fromRemoteTab", true);
     args->SetDictionary(1, opts);
     rpc->SetList("args", args);
     auto val = CefValue::Create();
@@ -1182,8 +1185,12 @@ static int RunKinesisCrossHost(const CefMainArgs& main_args) {
   kinesis::CrossHostController ctrl;
   ctrl.resourcesDir = kinesis::platform::GetResourcesDir();
   ctrl.userDataDir = kinesis::platform::GetDefaultUserDataDir();
+#if defined(KINESIS_ALLOW_TEST_ENV) || !defined(NDEBUG)
   const char* envSmoke = std::getenv("KINESIS_SMOKE_TEST");
   ctrl.smokeMode = (envSmoke && std::string(envSmoke) == "1");
+#else
+  ctrl.smokeMode = false;
+#endif
 
   std::string mediaDir = ctrl.userDataDir + "/wallpapers";
   std::string cefRootCache = ctrl.userDataDir + "/cef-root";
@@ -1207,8 +1214,20 @@ static int RunKinesisCrossHost(const CefMainArgs& main_args) {
 
   CefRefPtr<kinesis::KinesisCrossApp> app(new kinesis::KinesisCrossApp(&ctrl, ctrl.userDataDir));
   CefSettings settings;
-  const char* envSandbox = std::getenv("KINESIS_ENABLE_SANDBOX");
-  settings.no_sandbox = !(envSandbox && std::string(envSandbox) == "1");
+#if defined(_WIN32)
+  // CEF M138+/156 removed cef_sandbox.lib on Windows; standalone .exe builds pass
+  // windows_sandbox_info = nullptr, which requires no_sandbox until CEF_USE_BOOTSTRAP
+  // (bootstrap.exe + client DLL exporting RunWinMain) is adopted post-beta.
+  settings.no_sandbox = true;
+  std::fprintf(stderr, "[kinesis] Windows standalone build: sandbox disabled (post-beta CEF_USE_BOOTSTRAP migration).\n");
+#else
+  // Sandbox enabled by default on Linux; opt out explicitly with KINESIS_DISABLE_SANDBOX=1.
+  const char* envDisableSandbox = std::getenv("KINESIS_DISABLE_SANDBOX");
+  settings.no_sandbox = (envDisableSandbox && std::string(envDisableSandbox) == "1");
+  if (settings.no_sandbox) {
+    std::fprintf(stderr, "[kinesis] Chromium sandbox disabled via KINESIS_DISABLE_SANDBOX=1.\n");
+  }
+#endif
   settings.log_severity = LOGSEVERITY_WARNING;
   CefString(&settings.root_cache_path) = cefRootCache;
   CefString(&settings.accept_language_list) = "en-US,en";

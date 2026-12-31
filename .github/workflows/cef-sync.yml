@@ -81,7 +81,7 @@ jobs:
           body: |
             Automated weekly sync checking:
             - Optional Chromium (`depot_tools`) / CEF git submodules (when `.gitmodules` is configured)
-            - Pinned `CEF_VERSION` in `.github/workflows/release.yml` across all 6 target distributions (`macosarm64`, `macosx64`, `windows64`, `windowsarm64`, `linux64`, `linuxarm64`)
+            - Pinned `CEF_VERSION` in `.github/workflows/release.yml` and `.github/workflows/ci.yml` across all 6 target distributions (`macosarm64`, `macosx64`, `windows64`, `windowsarm64`, `linux64`, `linuxarm64`)
             - Typecheck, unit/UI tests, and renderer build gates
           labels: |
             dependencies

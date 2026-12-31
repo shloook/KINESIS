@@ -1763,6 +1763,8 @@ class KinesisHostController : public HostBridgeCallbacks {
   }
 
   void OnOpenUrlInNewTab(const std::string& workspaceId, const std::string& url) override {
+    const std::string lower = ToLowerASCII(url);
+    if (lower.rfind("http://", 0) != 0 && lower.rfind("https://", 0) != 0) return;
     auto rpc = CefDictionaryValue::Create();
     rpc->SetInt("id", 900000 + static_cast<int>(rand() % 99999));
     rpc->SetString("method", "tabs.create");
@@ -1770,6 +1772,7 @@ class KinesisHostController : public HostBridgeCallbacks {
     args->SetString(0, url);
     auto opts = CefDictionaryValue::Create();
     opts->SetString("workspaceId", workspaceId);
+    opts->SetBool("fromRemoteTab", true);
     args->SetDictionary(1, opts);
     rpc->SetList("args", args);
     auto val = CefValue::Create();
@@ -1953,7 +1956,7 @@ class KinesisMainApp : public CefApp, public CefBrowserProcessHandler {
   void OnBeforeCommandLineProcessing(const CefString& process_type,
                                      CefRefPtr<CefCommandLine> command_line) override {
     if (!process_type.empty() || !command_line) return;
-#if defined(__APPLE__)
+#if defined(__APPLE__) && (defined(KINESIS_ALLOW_TEST_ENV) || !defined(NDEBUG))
     const char* envSmoke = getenv("KINESIS_SMOKE_TEST");
     const char* envMockKc = getenv("KINESIS_MOCK_KEYCHAIN");
     if ((envSmoke && std::string(envSmoke) == "1") ||
@@ -2089,8 +2092,12 @@ int main(int argc, char* argv[]) {
     }
 
     CefSettings settings;
-    const char* envSandbox = getenv("KINESIS_ENABLE_SANDBOX");
-    settings.no_sandbox = !(envSandbox && std::string(envSandbox) == "1");
+    // Sandbox enabled by default; opt out explicitly with KINESIS_DISABLE_SANDBOX=1.
+    const char* envDisableSandbox = getenv("KINESIS_DISABLE_SANDBOX");
+    settings.no_sandbox = (envDisableSandbox && std::string(envDisableSandbox) == "1");
+    if (settings.no_sandbox) {
+      fprintf(stderr, "[kinesis] Chromium sandbox disabled via KINESIS_DISABLE_SANDBOX=1.\n");
+    }
     settings.multi_threaded_message_loop = false;
     settings.external_message_pump = false;
     settings.log_severity = LOGSEVERITY_WARNING;
@@ -2111,8 +2118,12 @@ int main(int argc, char* argv[]) {
       kinesis::KinesisHostController ctrl;
       ctrl.resourcesDir = kinesis::platform::GetResourcesDir();
       ctrl.userDataDir = userDataDir;
+#if defined(KINESIS_ALLOW_TEST_ENV) || !defined(NDEBUG)
       const char* envSmoke = getenv("KINESIS_SMOKE_TEST");
       ctrl.smokeMode = (envSmoke && std::string(envSmoke) == "1");
+#else
+      ctrl.smokeMode = false;
+#endif
 
       std::string mediaDir = ctrl.userDataDir + "/wallpapers";
       kinesis::platform::EnsureDirectoryExists(mediaDir);

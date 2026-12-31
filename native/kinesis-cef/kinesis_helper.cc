@@ -5,6 +5,7 @@
 #include "include/cef_render_process_handler.h"
 #include "include/cef_v8.h"
 #if defined(__APPLE__)
+#include "include/cef_sandbox_mac.h"
 #include "include/wrapper/cef_library_loader.h"
 #elif defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -177,6 +178,11 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int) {
 #else
 int main(int argc, char* argv[]) {
 #if defined(__APPLE__)
+  // Initialize macOS sandbox before loading the CEF framework into helper processes.
+  CefScopedSandboxContext sandbox_context;
+  if (!sandbox_context.Initialize(argc, argv)) {
+    return 1;
+  }
   CefScopedLibraryLoader library_loader;
   if (!library_loader.LoadInHelper()) {
     return 1;

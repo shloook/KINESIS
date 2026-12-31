@@ -536,7 +536,8 @@ function main(): void {
     return target;
   };
 
-  const maybeRouteLocalPdf = (rawUrl: string): string => {
+  const maybeRouteLocalPdf = (rawUrl: string, allowLocalFile = true): string => {
+    if (!allowLocalFile) return rawUrl;
     if (!rawUrl.toLowerCase().startsWith('file://') || !isPdfUrl(rawUrl)) return rawUrl;
     try {
       const localPath = fileURLToPath(rawUrl);
@@ -552,12 +553,18 @@ function main(): void {
 
   const createTab = (
     rawUrl?: string,
-    options?: { workspaceId?: string; pinned?: boolean; background?: boolean }
+    options?: { workspaceId?: string; pinned?: boolean; background?: boolean; fromRemoteTab?: boolean }
   ): Tab => {
     const wsId = options?.workspaceId && workspaces.some((w) => w.id === options.workspaceId)
       ? options.workspaceId
       : activeWorkspaceId;
-    const url = rawUrl ? maybeRouteLocalPdf(resolveInput(rawUrl)) : INTERNAL_ROUTES.newtab.url;
+    const allowLocalFile = !options?.fromRemoteTab;
+    const resolved = rawUrl ? resolveInput(rawUrl) : INTERNAL_ROUTES.newtab.url;
+    const safeUrl =
+      !allowLocalFile && resolved.toLowerCase().startsWith('file:')
+        ? INTERNAL_ROUTES.newtab.url
+        : resolved;
+    const url = rawUrl ? maybeRouteLocalPdf(safeUrl, allowLocalFile) : INTERNAL_ROUTES.newtab.url;
     const now = Date.now();
     const tab: Tab = {
       id: `tab-${crypto.randomUUID().slice(0, 8)}`,
@@ -1001,7 +1008,10 @@ function main(): void {
       sendHostCmd('shell.setOverlay', { active: Boolean(active) }),
 
     'tabs.create': (url, options) =>
-      createTab(typeof url === 'string' ? url : undefined, options as { workspaceId?: string; pinned?: boolean; background?: boolean }),
+      createTab(
+        typeof url === 'string' ? url : undefined,
+        options as { workspaceId?: string; pinned?: boolean; background?: boolean; fromRemoteTab?: boolean }
+      ),
     'tabs.activate': (tabId) => {
       const id = String(tabId);
       const target = tabs.find((t) => t.id === id);
