@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>dev.kinesis.browser</id>
+  <name>Kinesis</name>
+  <summary>Privacy-first modular developer browser</summary>
+  <metadata_license>FSFAP</metadata_license>
+  <project_license>LicenseRef-proprietary</project_license>
+  <developer id="dev.kinesis">
+    <name>Kinesis Team</name>
+  </developer>
+  <description>
+    <p>
+      Kinesis is a privacy-first modular desktop browser built on a native
+      Chromium Embedded Framework shell with isolated workspaces, network-level
+      tracking protection, a local encrypted memory graph, and developer tooling.
+    </p>
+  </description>
+  <launchable type="desktop-id">dev.kinesis.browser.desktop</launchable>
+  <icon type="stock">kinesis</icon>
+  <url type="homepage">https://github.com/kinesis-browser/kinesis</url>
+  <categories>
+    <category>Network</category>
+    <category>WebBrowser</category>
+    <category>Development</category>
+  </categories>
+  <provides>
+    <binary>kinesis</binary>
+  </provides>
+  <content_rating type="oars-1.1" />
+  <releases>
+    <release version="2.0.0" date="2026-12-31" />
+  </releases>
+</component>

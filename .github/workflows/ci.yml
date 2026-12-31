@@ -352,7 +352,12 @@ jobs:
           Categories=Network;WebBrowser;Development;
           EOF
           sed "s/version=\"[^\"]*\" date=\"[^\"]*\"/version=\"${VERSION}\" date=\"${RELEASE_DATE}\"/" \
-            build/dev.kinesis.browser.metainfo.xml > "$DEB_STAGE/usr/share/metainfo/dev.kinesis.browser.metainfo.xml"
+            usr/share/metainfo/dev.kinesis.browser.appdata.xml > "$DEB_STAGE/usr/share/metainfo/dev.kinesis.browser.appdata.xml"
+          if command -v appstreamcli >/dev/null 2>&1; then
+            appstreamcli validate --no-net "$DEB_STAGE/usr/share/metainfo/dev.kinesis.browser.appdata.xml"
+          elif command -v appstream-util >/dev/null 2>&1; then
+            appstream-util validate-relax --nonet "$DEB_STAGE/usr/share/metainfo/dev.kinesis.browser.appdata.xml"
+          fi
           cat > "$DEB_STAGE/DEBIAN/control" <<EOF
           Package: kinesis-browser
           Version: ${VERSION}
@@ -381,8 +386,8 @@ jobs:
           Type=Application
           Categories=Network;WebBrowser;Development;
           EOF
-          cp "$DEB_STAGE/usr/share/metainfo/dev.kinesis.browser.metainfo.xml" \
-            "$APPIMAGE_DIR/usr/share/metainfo/dev.kinesis.browser.metainfo.xml"
+          cp "$DEB_STAGE/usr/share/metainfo/dev.kinesis.browser.appdata.xml" \
+            "$APPIMAGE_DIR/usr/share/metainfo/dev.kinesis.browser.appdata.xml"
           cat > "$APPIMAGE_DIR/AppRun" <<'EOF'
           #!/bin/sh
           HERE="$(dirname "$(readlink -f "$0")")"
