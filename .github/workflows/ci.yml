@@ -354,7 +354,13 @@ jobs:
           sed "s/version=\"[^\"]*\" date=\"[^\"]*\"/version=\"${VERSION}\" date=\"${RELEASE_DATE}\"/" \
             usr/share/metainfo/dev.kinesis.browser.appdata.xml > "$DEB_STAGE/usr/share/metainfo/dev.kinesis.browser.appdata.xml"
           if command -v appstreamcli >/dev/null 2>&1; then
-            appstreamcli validate --no-net "$DEB_STAGE/usr/share/metainfo/dev.kinesis.browser.appdata.xml"
+            AS_RC=0
+            AS_OUT="$(appstreamcli validate --no-net --explain "$DEB_STAGE/usr/share/metainfo/dev.kinesis.browser.appdata.xml" 2>&1)" || AS_RC=$?
+            echo "$AS_OUT"
+            if [ "$AS_RC" -ne 0 ] && echo "$AS_OUT" | grep -qE '(^E:|errors:[[:space:]]*[1-9])'; then
+              echo "::error::AppStream XML contains errors; aborting .deb build."
+              exit 1
+            fi
           elif command -v appstream-util >/dev/null 2>&1; then
             appstream-util validate-relax --nonet "$DEB_STAGE/usr/share/metainfo/dev.kinesis.browser.appdata.xml"
           fi
@@ -372,22 +378,43 @@ jobs:
           # .AppImage package (extract-and-run avoids requiring FUSE on runners)
           APPIMAGE_DIR="$RUNNER_TEMP/Kinesis.AppDir"
           rm -rf "$APPIMAGE_DIR"
-          mkdir -p "$APPIMAGE_DIR/usr/bin" "$APPIMAGE_DIR/usr/lib/kinesis" "$APPIMAGE_DIR/usr/share/metainfo"
+          mkdir -p "$APPIMAGE_DIR/usr/bin" "$APPIMAGE_DIR/usr/lib/kinesis" \
+            "$APPIMAGE_DIR/usr/share/applications" \
+            "$APPIMAGE_DIR/usr/share/icons/hicolor/512x512/apps" \
+            "$APPIMAGE_DIR/usr/share/metainfo"
           cp -a "$APP_DIR/." "$APPIMAGE_DIR/usr/lib/kinesis/"
+          ln -s ../lib/kinesis/Kinesis "$APPIMAGE_DIR/usr/bin/kinesis"
           cp build/icon.png "$APPIMAGE_DIR/kinesis.png"
+          cp build/icon.png "$APPIMAGE_DIR/usr/share/icons/hicolor/512x512/apps/kinesis.png"
           ln -s kinesis.png "$APPIMAGE_DIR/.DirIcon"
           cat > "$APPIMAGE_DIR/dev.kinesis.browser.desktop" <<'EOF'
           [Desktop Entry]
           Name=Kinesis
           Comment=Privacy-first modular developer browser
-          Exec=Kinesis %U
+          Exec=kinesis %U
           Icon=kinesis
           Terminal=false
           Type=Application
           Categories=Network;WebBrowser;Development;
           EOF
+          cp "$APPIMAGE_DIR/dev.kinesis.browser.desktop" \
+            "$APPIMAGE_DIR/usr/share/applications/dev.kinesis.browser.desktop"
           cp "$DEB_STAGE/usr/share/metainfo/dev.kinesis.browser.appdata.xml" \
             "$APPIMAGE_DIR/usr/share/metainfo/dev.kinesis.browser.appdata.xml"
+          APPIMAGE_ARGS=()
+          if command -v appstreamcli >/dev/null 2>&1; then
+            AS_RC=0
+            AS_OUT="$(appstreamcli validate-tree --no-net --explain "$APPIMAGE_DIR" 2>&1)" || AS_RC=$?
+            echo "$AS_OUT"
+            if [ "$AS_RC" -ne 0 ]; then
+              if echo "$AS_OUT" | grep -qE '(^E:|errors:[[:space:]]*[1-9])'; then
+                echo "::error::AppStream metadata contains errors; aborting AppImage build."
+                exit 1
+              fi
+              echo "::warning::AppStream reported non-error warnings/pedantic hints; running appimagetool with -n."
+              APPIMAGE_ARGS+=(-n)
+            fi
+          fi
           cat > "$APPIMAGE_DIR/AppRun" <<'EOF'
           #!/bin/sh
           HERE="$(dirname "$(readlink -f "$0")")"
@@ -397,7 +424,7 @@ jobs:
           APPIMAGE_TOOL="$RUNNER_TEMP/appimagetool-${APPIMAGE_ARCH}.AppImage"
           curl -fL --retry 3 "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${APPIMAGE_ARCH}.AppImage" -o "$APPIMAGE_TOOL"
           chmod 0755 "$APPIMAGE_TOOL"
-          ARCH="${APPIMAGE_ARCH}" APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGE_TOOL" "$APPIMAGE_DIR" "dist-installers/Kinesis-${VERSION}-${APPIMAGE_ARCH}.AppImage"
+          ARCH="${APPIMAGE_ARCH}" APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGE_TOOL" ${APPIMAGE_ARGS[@]+"${APPIMAGE_ARGS[@]}"} "$APPIMAGE_DIR" "dist-installers/Kinesis-${VERSION}-${APPIMAGE_ARCH}.AppImage"
 
       - name: Package Windows installer (exe)
         if: matrix.platform == 'win'
@@ -446,6 +473,9 @@ jobs:
           $nsiPath = Join-Path $env:RUNNER_TEMP "kinesis-installer.nsi"
           Set-Content -Path $nsiPath -Value $nsi -Encoding UTF8
           makensis $nsiPath
+          if ($LASTEXITCODE -ne 0) {
+            throw "makensis failed with exit code $LASTEXITCODE"
+          }
 
       - name: Package macOS installer (dmg)
         if: matrix.platform == 'mac'
