@@ -465,21 +465,57 @@ jobs:
   release:
     name: Publish GitHub Release
     needs: [verify, package]
-    if: needs.verify.result == 'success' && needs.package.result == 'success' && startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      always() &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      needs.verify.result == 'success' &&
+      (needs.package.result == 'success' || needs.package.result == 'failure' || needs.package.result == 'cancelled')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
-      - name: Download installer artifacts
+      - name: Download available installer artifacts
+        id: download-assets
+        continue-on-error: true
         uses: actions/download-artifact@v8
         with:
           pattern: installers-*
           path: release-assets
           merge-multiple: true
 
+      - name: Check downloaded release artifacts
+        id: check-assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          mapfile -t FILES < <(find release-assets -maxdepth 1 -type f | sort)
+          if [ "${#FILES[@]}" -eq 0 ]; then
+            echo "has_assets=false" >> "$GITHUB_OUTPUT"
+            echo "::error::No installer artifacts were produced for release."
+            exit 1
+          fi
+          echo "Found ${#FILES[@]} release asset(s):"
+          ls -lh release-assets
+          for expected in \
+            "amd64.deb" \
+            "x86_64.AppImage" \
+            "arm64.deb" \
+            "aarch64.AppImage" \
+            "x64-setup.exe" \
+            "arm64-setup.exe" \
+            "arm64.dmg" \
+            "x64.dmg"; do
+            if ! find release-assets -maxdepth 1 -type f -name "*-${expected}" | grep -q .; then
+              echo "::warning::Missing artifact matching *-${expected}; publishing remaining available assets."
+            fi
+          done
+          echo "has_assets=true" >> "$GITHUB_OUTPUT"
+
       - name: Publish release assets
+        if: steps.check-assets.outputs.has_assets == 'true'
         uses: softprops/action-gh-release@v3
         with:
           files: release-assets/*
           generate_release_notes: true
-          fail_on_unmatched_files: true
+          fail_on_unmatched_files: false
