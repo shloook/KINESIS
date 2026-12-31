@@ -179,10 +179,19 @@ jobs:
           SMOKE_DIR="$RUNNER_TEMP/kinesis-smoke"
           rm -rf "$SMOKE_DIR"
           LOG_FILE="$RUNNER_TEMP/kinesis-smoke.log"
+          RC=0
           KINESIS_SMOKE_TEST=1 KINESIS_MOCK_KEYCHAIN=1 KINESIS_USER_DATA_DIR="$SMOKE_DIR" \
             perl -e 'alarm 60; exec @ARGV' -- \
-            "${{ matrix.artifact_path }}/Contents/MacOS/Kinesis" >"$LOG_FILE" 2>&1
-          cat "$LOG_FILE"
+            "${{ matrix.artifact_path }}/Contents/MacOS/Kinesis" >"$LOG_FILE" 2>&1 || RC=$?
+          cat "$LOG_FILE" || true
+          if [ "$RC" -ne 0 ]; then
+            echo "::error::macOS smoke test exited with code $RC"
+            for ips in $(ls -t "$HOME/Library/Logs/DiagnosticReports"/Kinesis*.ips 2>/dev/null | head -n 2); do
+              echo "--- Crash report: $ips ---"
+              head -n 120 "$ips" || true
+            done
+            exit "$RC"
+          fi
           grep -q "KINESIS_NATIVE_HOST_E2E_OK" "$LOG_FILE"
 
       - name: Startup smoke test (Linux)

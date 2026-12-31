@@ -118,6 +118,8 @@ class KinesisHostController : public HostBridgeCallbacks {
   std::string userDataDir;
   std::string bridgeJs;
   bool smokeMode = false;
+  bool smokeShutdownScheduled = false;
+  bool closing = false;
   uint16_t port = 0;
 
   // Native live AVAudioEngine + SFSpeechAudioBufferRecognitionRequest voice state (main queue)
@@ -1447,8 +1449,7 @@ class KinesisHostController : public HostBridgeCallbacks {
                    });
   }
 
-  void Shutdown() {
-    if (!alive->exchange(false)) return;
+  void StopDaemonAndServer() {
     TeardownLiveSpeechSession();
     // Detach readability handlers and send EOF before terminate so the daemon flushes cleanly.
     if (daemon) {
@@ -1479,8 +1480,46 @@ class KinesisHostController : public HostBridgeCallbacks {
     }
     daemon = nil;
     stdoutBuf = nil;
+    if (staticServer) staticServer->Stop();
+  }
 
-    // Close and release all browser/context references before inner autorelease pool drains & CefShutdown runs.
+  // Defer browser teardown out of Chromium callbacks and let OnBeforeClose drain
+  // inside CefRunMessageLoop() before CefShutdown() executes.
+  void BeginGracefulClose() {
+    if (closing) return;
+    closing = true;
+    StopDaemonAndServer();
+    activeDownloads.clear();
+    std::vector<CefRefPtr<CefBrowser>> toClose;
+    for (auto& kv : tabBrowsers) {
+      if (kv.second) toClose.push_back(kv.second);
+    }
+    if (whatsAppBrowser) toClose.push_back(whatsAppBrowser);
+    for (auto& b : toClose) {
+      if (b->GetHost()) b->GetHost()->CloseBrowser(true);
+    }
+    if (shellBrowser && shellBrowser->GetHost()) {
+      shellBrowser->GetHost()->CloseBrowser(true);
+      std::shared_ptr<std::atomic<bool>> aliveFlag = alive;
+      KinesisHostController* self = this;
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(2.0 * NSEC_PER_SEC)),
+                     dispatch_get_main_queue(), ^{
+                       if (!aliveFlag->load()) return;
+                       self->Shutdown();
+                       CefQuitMessageLoop();
+                     });
+    } else {
+      Shutdown();
+      CefQuitMessageLoop();
+    }
+  }
+
+  void Shutdown() {
+    if (!alive->exchange(false)) return;
+    closing = true;
+    StopDaemonAndServer();
+
+    // Close and release any remaining browser/context references before inner autorelease pool drains & CefShutdown runs.
     activeDownloads.clear();
     for (auto& kv : tabBrowsers) {
       if (kv.second && kv.second->GetHost()) kv.second->GetHost()->CloseBrowser(true);
@@ -1500,7 +1539,6 @@ class KinesisHostController : public HostBridgeCallbacks {
     lastPdfDownloadUrl.clear();
     closedWhilePending.clear();
     tabWorkspaces.clear();
-    if (staticServer) staticServer->Stop();
     contentView = nil;
     window = nil;
   }
@@ -1714,8 +1752,14 @@ class KinesisHostController : public HostBridgeCallbacks {
       printf("%s\n", message.c_str());
     }
     fflush(stdout);
-    Shutdown();
-    CefQuitMessageLoop();
+    if (smokeShutdownScheduled) return;
+    smokeShutdownScheduled = true;
+    std::shared_ptr<std::atomic<bool>> aliveFlag = alive;
+    KinesisHostController* self = this;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (!aliveFlag->load()) return;
+      self->BeginGracefulClose();
+    });
   }
 
   void OnOpenUrlInNewTab(const std::string& workspaceId, const std::string& url) override {
