@@ -17,7 +17,7 @@
   </description>
   <launchable type="desktop-id">dev.kinesis.browser.desktop</launchable>
   <icon type="stock">kinesis</icon>
-  <url type="homepage">https://github.com/kinesis-browser/kinesis</url>
+  <url type="homepage">https://github.com/shloook/KINESIS</url>
   <categories>
     <category>Network</category>
     <category>WebBrowser</category>

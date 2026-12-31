@@ -10,7 +10,7 @@
     "name": "Kinesis Team",
     "email": "hello@kinesis.dev"
   },
-  "homepage": "https://github.com/kinesis-browser/kinesis",
+  "homepage": "https://github.com/shloook/KINESIS",
   "scripts": {
     "build:renderer": "vite build",
     "build:host": "node scripts/build-host.mjs",

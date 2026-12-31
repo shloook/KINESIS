@@ -383,6 +383,10 @@ jobs:
             "$APPIMAGE_DIR/usr/share/icons/hicolor/512x512/apps" \
             "$APPIMAGE_DIR/usr/share/metainfo"
           cp -a "$APP_DIR/." "$APPIMAGE_DIR/usr/lib/kinesis/"
+          # AppImages mount with nosuid and Kinesis defaults to unprivileged mode (no setuid sandbox needed).
+          if [ -f "$APPIMAGE_DIR/usr/lib/kinesis/chrome-sandbox" ]; then
+            chmod u-s,g-s "$APPIMAGE_DIR/usr/lib/kinesis/chrome-sandbox"
+          fi
           ln -s ../lib/kinesis/Kinesis "$APPIMAGE_DIR/usr/bin/kinesis"
           cp build/icon.png "$APPIMAGE_DIR/kinesis.png"
           cp build/icon.png "$APPIMAGE_DIR/usr/share/icons/hicolor/512x512/apps/kinesis.png"
@@ -420,8 +424,7 @@ jobs:
           APPIMAGE_TOOL="$RUNNER_TEMP/appimagetool-${APPIMAGE_ARCH}.AppImage"
           curl -fL --retry 3 "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${APPIMAGE_ARCH}.AppImage" -o "$APPIMAGE_TOOL"
           chmod 0755 "$APPIMAGE_TOOL"
-          # Skip appimagetool's bundled appstreamcli check (exits 3 on non-error warnings); XML is validated above and still embedded in the AppImage.
-          ARCH="${APPIMAGE_ARCH}" APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGE_TOOL" -n "$APPIMAGE_DIR" "dist-installers/Kinesis-${VERSION}-${APPIMAGE_ARCH}.AppImage"
+          ARCH="${APPIMAGE_ARCH}" APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGE_TOOL" "$APPIMAGE_DIR" "dist-installers/Kinesis-${VERSION}-${APPIMAGE_ARCH}.AppImage"
 
       - name: Package Windows installer (exe)
         if: matrix.platform == 'win'
